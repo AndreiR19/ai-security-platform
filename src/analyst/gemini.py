@@ -4,7 +4,12 @@ import os
 import re
 import ssl
 
-from src.analyst.backend import BackendError, RateLimitError
+from src.analyst.backend import (
+    BackendError,
+    BackendUnavailableError,
+    PermanentBackendError,
+    RateLimitError,
+)
 
 API_HOST = "generativelanguage.googleapis.com"
 API_PATH = "/v1beta/models/{model}:generateContent"
@@ -13,6 +18,8 @@ TIMEOUT_SECONDS = 30.0
 MAX_RESPONSE_BYTES = 64_000
 MAX_OUTPUT_TOKENS = 2048
 _MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9.\-]{0,63}")
+_API_KEY = re.compile(r"[A-Za-z0-9_\-]{20,128}")
+_UNAVAILABLE_STATUSES = frozenset({401, 403, 404})
 
 
 def build_request_body(system_prompt: str, user_prompt: str) -> dict[str, object]:
@@ -33,12 +40,21 @@ def parse_response(raw: bytes) -> str:
     try:
         data = json.loads(raw)
         if data.get("promptFeedback", {}).get("blockReason"):
-            raise BackendError("prompt blocked")
+            raise PermanentBackendError("prompt blocked")
         candidate = data["candidates"][0]
+        if candidate.get("finishReason") == "SAFETY":
+            raise PermanentBackendError("response blocked")
         if candidate.get("finishReason") != "STOP":
             raise BackendError("generation did not finish")
         text = candidate["content"]["parts"][0]["text"]
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+    except (
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+    ) as error:
         raise BackendError(type(error).__name__) from None
     if not isinstance(text, str):
         raise BackendError("response text is not a string")
@@ -49,6 +65,8 @@ class GeminiBackend:
     def __init__(self, api_key: str, model: str, timeout: float = TIMEOUT_SECONDS) -> None:
         if not api_key:
             raise ValueError(f"{API_KEY_ENV} is not set")
+        if not _API_KEY.fullmatch(api_key):
+            raise ValueError(f"{API_KEY_ENV} is malformed")
         if not _MODEL_NAME.fullmatch(model):
             raise ValueError("invalid model name")
         self._api_key = api_key
@@ -63,6 +81,10 @@ class GeminiBackend:
         status, raw = self._post(build_request_body(system_prompt, user_prompt))
         if status == 429:
             raise RateLimitError("HTTP 429")
+        if status in _UNAVAILABLE_STATUSES:
+            raise BackendUnavailableError(f"HTTP {status}")
+        if status == 400:
+            raise PermanentBackendError("HTTP 400")
         if status != 200:
             raise BackendError(f"HTTP {status}")
         return parse_response(raw)
@@ -77,7 +99,7 @@ class GeminiBackend:
             connection.request("POST", self._path, body=body, headers=headers)
             response = connection.getresponse()
             return response.status, response.read(MAX_RESPONSE_BYTES + 1)
-        except (OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException, ValueError) as error:
             raise BackendError(type(error).__name__) from None
         finally:
             connection.close()

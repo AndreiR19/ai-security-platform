@@ -5,7 +5,12 @@ from typing import ClassVar
 import pytest
 
 from src.analyst import gemini
-from src.analyst.backend import BackendError, RateLimitError
+from src.analyst.backend import (
+    BackendError,
+    BackendUnavailableError,
+    PermanentBackendError,
+    RateLimitError,
+)
 from src.analyst.gemini import (
     API_HOST,
     API_KEY_ENV,
@@ -16,6 +21,8 @@ from src.analyst.gemini import (
 )
 
 REPORT_TEXT = '{"summary": "ok"}'
+TEST_KEY = "test-key-AAAAAAAAAAAAAAAAAAAA"
+ENV_KEY = "env-key-BBBBBBBBBBBBBBBBBBBB"
 
 
 def gemini_reply(text: object = REPORT_TEXT, finish: str = "STOP") -> bytes:
@@ -72,7 +79,7 @@ def connection(monkeypatch: pytest.MonkeyPatch) -> type[FakeConnection]:
 
 
 def make_backend() -> GeminiBackend:
-    return GeminiBackend("test-key", "gemini-test-1.0")
+    return GeminiBackend(TEST_KEY, "gemini-test-1.0")
 
 
 def test_request_body_separates_instructions_from_data():
@@ -109,11 +116,11 @@ def test_parse_response_turns_bad_shapes_into_backend_error(raw: bytes):
 
 def test_parse_response_rejects_blocked_prompt():
     raw = json.dumps({"promptFeedback": {"blockReason": "SAFETY"}}).encode()
-    with pytest.raises(BackendError, match="prompt blocked"):
+    with pytest.raises(PermanentBackendError, match="prompt blocked"):
         parse_response(raw)
 
 
-@pytest.mark.parametrize("finish", ["MAX_TOKENS", "SAFETY", "OTHER"])
+@pytest.mark.parametrize("finish", ["MAX_TOKENS", "OTHER"])
 def test_parse_response_rejects_unfinished_generation(finish: str):
     with pytest.raises(BackendError, match="did not finish"):
         parse_response(gemini_reply(finish=finish))
@@ -145,12 +152,12 @@ def test_backend_needs_api_key():
 )
 def test_backend_rejects_bad_model_names(model: str):
     with pytest.raises(ValueError, match="invalid model name"):
-        GeminiBackend("test-key", model)
+        GeminiBackend(TEST_KEY, model)
 
 
 def test_from_env_reads_key(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv(API_KEY_ENV, "env-key")
-    assert GeminiBackend.from_env("gemini-test-1.0")._api_key == "env-key"
+    monkeypatch.setenv(API_KEY_ENV, ENV_KEY)
+    assert GeminiBackend.from_env("gemini-test-1.0")._api_key == ENV_KEY
 
 
 def test_from_env_fails_without_key(monkeypatch: pytest.MonkeyPatch):
@@ -166,8 +173,8 @@ def test_complete_posts_to_fixed_host_with_key_in_header(connection):
     assert conn.host == API_HOST
     assert method == "POST"
     assert path == "/v1beta/models/gemini-test-1.0:generateContent"
-    assert "test-key" not in path
-    assert headers["x-goog-api-key"] == "test-key"
+    assert TEST_KEY not in path
+    assert headers["x-goog-api-key"] == TEST_KEY
     assert json.loads(body) == build_request_body("rules", "alert")
 
 
@@ -192,12 +199,25 @@ def test_complete_maps_429_to_rate_limit(connection):
         make_backend().complete("rules", "alert")
 
 
-@pytest.mark.parametrize("status", [400, 403, 500, 503])
+@pytest.mark.parametrize("status", [302, 500, 503])
 def test_complete_maps_other_status_to_backend_error(connection, status: int):
     connection.status = status
     with pytest.raises(BackendError, match=f"HTTP {status}") as caught:
         make_backend().complete("rules", "alert")
-    assert not isinstance(caught.value, RateLimitError)
+    assert not isinstance(caught.value, (RateLimitError, PermanentBackendError))
+
+
+def test_complete_maps_400_to_permanent_error(connection):
+    connection.status = 400
+    with pytest.raises(PermanentBackendError, match="HTTP 400"):
+        make_backend().complete("rules", "alert")
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_complete_maps_auth_and_model_errors_to_unavailable(connection, status: int):
+    connection.status = status
+    with pytest.raises(BackendUnavailableError, match=f"HTTP {status}"):
+        make_backend().complete("rules", "alert")
 
 
 @pytest.mark.parametrize(
@@ -218,8 +238,74 @@ def test_complete_maps_network_errors_to_backend_error(connection, error: BaseEx
 
 
 def test_network_error_message_does_not_leak_key(connection):
-    connection.error = OSError("failed with test-key")
+    connection.error = OSError(f"failed with {TEST_KEY}")
     with pytest.raises(BackendError) as caught:
         make_backend().complete("rules", "alert")
-    assert "test-key" not in str(caught.value)
+    assert TEST_KEY not in str(caught.value)
     assert caught.value.__cause__ is None
+
+
+def test_parse_response_turns_deep_nesting_into_backend_error():
+    with pytest.raises(BackendError):
+        parse_response(b"[" * 50_000)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        TEST_KEY + "\n",
+        TEST_KEY + "\r\n",
+        " " + TEST_KEY,
+        TEST_KEY[:-1] + "\u2019",
+        "x\r\nX-Evil: 1" + "A" * 20,
+        "short-key",
+        "A" * 129,
+    ],
+)
+def test_backend_rejects_malformed_key_without_echoing_it(key: str):
+    with pytest.raises(ValueError, match="malformed") as caught:
+        GeminiBackend(key, "gemini-test-1.0")
+    assert key.strip() not in str(caught.value)
+
+
+def test_header_value_error_becomes_backend_error(connection):
+    connection.error = ValueError(f"Invalid header value {TEST_KEY!r}")
+    with pytest.raises(BackendError) as caught:
+        make_backend().complete("rules", "alert")
+    assert TEST_KEY not in str(caught.value)
+
+
+class FailingResponse(FakeResponse):
+    def read(self, limit: int) -> bytes:
+        raise http.client.IncompleteRead(b"partial")
+
+
+def test_read_error_becomes_backend_error(connection, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(FakeConnection, "getresponse", lambda self: FailingResponse(200, b""))
+    with pytest.raises(BackendError):
+        make_backend().complete("rules", "alert")
+    assert connection.instances[0].closed
+
+
+def test_body_at_size_limit_is_accepted():
+    padding = MAX_RESPONSE_BYTES - len(gemini_reply())
+    raw = gemini_reply() + b" " * padding
+    assert len(raw) == MAX_RESPONSE_BYTES
+    assert parse_response(raw) == REPORT_TEXT
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        {"content": {"parts": [{"text": "x"}]}},
+        {"content": {"parts": []}, "finishReason": "STOP"},
+    ],
+)
+def test_parse_response_rejects_incomplete_candidate(candidate: dict[str, object]):
+    with pytest.raises(BackendError):
+        parse_response(json.dumps({"candidates": [candidate]}).encode())
+
+
+def test_safety_finish_is_permanent():
+    with pytest.raises(PermanentBackendError, match="response blocked"):
+        parse_response(gemini_reply(finish="SAFETY"))

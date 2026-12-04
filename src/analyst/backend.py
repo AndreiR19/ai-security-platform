@@ -9,6 +9,10 @@ class RateLimitError(BackendError):
     pass
 
 
+class PermanentBackendError(BackendError):
+    pass
+
+
 class LLMBackend(Protocol):
     def complete(self, system_prompt: str, user_prompt: str) -> str: ...
 
@@ -27,3 +31,7 @@ class FakeBackend:
         if isinstance(response, BackendError):
             raise response
         return response
+
+
+class BackendUnavailableError(BackendError):
+    pass
