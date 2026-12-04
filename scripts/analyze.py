@@ -14,7 +14,7 @@ from src.detection.engine import run_rules
 from src.ingestion.parser import parse_file
 
 MODEL_ENV = "GEMINI_MODEL"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 SAMPLES_DIR = Path(__file__).resolve().parents[1] / "data" / "samples"
 MAX_ENV_FILE_BYTES = 4096
 
@@ -48,11 +48,20 @@ def is_sample(log: Path, samples_dir: Path = SAMPLES_DIR) -> bool:
     return log.resolve().is_relative_to(samples_dir.resolve())
 
 
-def build_backend(name: str, model: str, env_file: Path) -> LLMBackend:
+def resolve_model(model: str | None, env_file: Path) -> str:
+    return (
+        model
+        or os.environ.get(MODEL_ENV)
+        or read_env_value(env_file, MODEL_ENV)
+        or DEFAULT_MODEL
+    )
+
+
+def build_backend(name: str, model: str | None, env_file: Path) -> LLMBackend:
     if name == "fake":
         return FakeBackend(FAKE_RESPONSE)
     key = os.environ.get(API_KEY_ENV) or read_env_value(env_file, API_KEY_ENV) or ""
-    return GeminiBackend(key, model)
+    return GeminiBackend(key, resolve_model(model, env_file))
 
 
 def result_line(result: AnalysisResult, backend: str) -> dict[str, object]:
@@ -74,7 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("log", type=Path)
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--backend", choices=("fake", "gemini"), default="fake")
-    parser.add_argument("--model", default=os.environ.get(MODEL_ENV, DEFAULT_MODEL))
+    parser.add_argument("--model")
     parser.add_argument("--max-llm-alerts", type=int, default=5)
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     parser.add_argument("--allow-non-sample", action="store_true")

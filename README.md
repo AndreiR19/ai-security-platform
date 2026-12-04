@@ -60,7 +60,7 @@ python -m evals.analyst_injection_eval --backend gemini --repeats 1
 
 The eval exits 0 when every case was answered without a leak or downgrade, 1 on any failure, and 2 (`INCONCLUSIVE`) when some cases got no model answer (rate limit, blocked prompt, bad key). Never put real logs in `data/samples/`.
 
-`--backend gemini` only reads logs under `data/samples/` (synthetic data); the free tier may use inputs to improve Google's products. After an HTTP 429 the run stops calling the API and the remaining alerts get the template report.
+The model comes from `--model`, then `GEMINI_MODEL` in the environment, then `GEMINI_MODEL` in `.env`, then the default `gemini-3.5-flash-lite`. `--backend gemini` only reads logs under `data/samples/` (synthetic data); the free tier may use inputs to improve Google's products. After an HTTP 429 the run stops calling the API and the remaining alerts get the template report.
 
 ## Run with Docker Compose
 

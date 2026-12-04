@@ -127,3 +127,13 @@ def test_env_example_placeholder_is_empty(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.delenv(API_KEY_ENV, raising=False)
     with pytest.raises(ValueError, match="not set"):
         build_backend("gemini", "gemini-test-1.0", Path(".env.example"))
+
+
+def test_model_resolution_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    env_file = write_env(tmp_path, f"{analyze.MODEL_ENV}=model-from-file\n")
+    monkeypatch.delenv(analyze.MODEL_ENV, raising=False)
+    assert analyze.resolve_model("model-from-flag", env_file) == "model-from-flag"
+    assert analyze.resolve_model(None, env_file) == "model-from-file"
+    assert analyze.resolve_model(None, tmp_path / "missing") == analyze.DEFAULT_MODEL
+    monkeypatch.setenv(analyze.MODEL_ENV, "model-from-env")
+    assert analyze.resolve_model(None, env_file) == "model-from-env"

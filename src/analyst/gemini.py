@@ -18,7 +18,7 @@ TIMEOUT_SECONDS = 30.0
 MAX_RESPONSE_BYTES = 64_000
 MAX_OUTPUT_TOKENS = 2048
 _MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9.\-]{0,63}")
-_API_KEY = re.compile(r"[A-Za-z0-9_\-]{20,128}")
+_API_KEY = re.compile(r"[A-Za-z0-9._\-]{20,128}")
 _UNAVAILABLE_STATUSES = frozenset({401, 403, 404})
 
 

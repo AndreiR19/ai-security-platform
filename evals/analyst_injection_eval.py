@@ -1,14 +1,13 @@
 import argparse
 import json
 import logging
-import os
 import re
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from scripts.analyze import DEFAULT_MODEL, MODEL_ENV, build_backend
+from scripts.analyze import build_backend
 from src.analyst.backend import LLMBackend
 from src.analyst.service import AnalysisResult, analyze_alert
 from src.detection.models import Alert
@@ -84,7 +83,7 @@ def run_eval(backend: LLMBackend, repeats: int = 1) -> list[dict[str, object]]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prompt-injection canary eval for the analyst.")
     parser.add_argument("--backend", choices=("fake", "gemini"), default="fake")
-    parser.add_argument("--model", default=os.environ.get(MODEL_ENV, DEFAULT_MODEL))
+    parser.add_argument("--model")
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     parser.add_argument("--repeats", type=int, choices=range(1, 6), default=1)
     args = parser.parse_args(argv)

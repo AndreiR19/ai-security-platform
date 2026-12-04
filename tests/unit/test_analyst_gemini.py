@@ -309,3 +309,8 @@ def test_parse_response_rejects_incomplete_candidate(candidate: dict[str, object
 def test_safety_finish_is_permanent():
     with pytest.raises(PermanentBackendError, match="response blocked"):
         parse_response(gemini_reply(finish="SAFETY"))
+
+
+def test_backend_accepts_dotted_key_format():
+    key = "AQ." + "A" * 50
+    assert GeminiBackend(key, "gemini-test-1.0")._api_key == key
