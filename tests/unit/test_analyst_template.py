@@ -46,3 +46,13 @@ def test_unknown_rule_gets_generic_report(make_alert):
 def test_display_handles_missing_and_plain_values():
     assert display(None) == "unknown"
     assert display("root") == "'root'"
+
+
+def test_spraying_summary_uses_distinct_users(make_alert):
+    alert = make_alert(rule_id="password_spraying", username=None, event_count=40, distinct_users=25)
+    assert "25 accounts" in template_report(alert).summary
+
+
+def test_template_shows_ipv6_and_stays_valid(make_alert):
+    alert = make_alert(source_ip="2001:db8::1")
+    assert "2001:db8::1" in template_report(alert).summary

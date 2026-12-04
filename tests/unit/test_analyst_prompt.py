@@ -82,3 +82,9 @@ def test_truncation_note_is_in_prompt(make_alert):
     payload = json.loads(data_block(build_user_prompt(make_alert(event_count=43))))
     assert payload["evidence_note"] == "showing 10 of 43 events: first 5 and last 5"
     assert len(payload["evidence"]) == 10
+
+
+def test_payload_includes_trusted_distinct_users(make_alert):
+    alert = make_alert(rule_id="password_spraying", username=None, event_count=40, distinct_users=25)
+    assert alert_payload(alert)["distinct_users"] == 25
+    assert "distinct_users" in SYSTEM_PROMPT

@@ -20,6 +20,7 @@ def build_alert(
     raw: str = "test line",
     start: datetime = datetime(2026, 10, 1, 3, 0, 0, tzinfo=UTC),
     severity: str | None = None,
+    distinct_users: int | None = None,
 ) -> Alert:
     default_severity, technique = _RULES.get(rule_id, ("low", "T0000"))
     shown = min(event_count, MAX_EVIDENCE_EVENTS)
@@ -47,6 +48,7 @@ def build_alert(
         last_seen=evidence[-1].timestamp,
         evidence=evidence,
         event_count=event_count,
+        distinct_users=distinct_users,
     )
 
 

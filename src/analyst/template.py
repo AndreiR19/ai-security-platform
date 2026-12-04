@@ -33,14 +33,15 @@ def display(value: str | None) -> str:
 
 
 def _summary(alert: Alert) -> str:
-    ip = str(alert.source_ip)
+    ip = display(str(alert.source_ip))
     user = display(alert.username)
     period = f"between {alert.first_seen.isoformat()} and {alert.last_seen.isoformat()}"
     count = alert.event_count
     if alert.rule_id == "brute_force":
         return f"Brute force: {count} failed logins for user {user} from {ip} {period}."
     if alert.rule_id == "password_spraying":
-        return f"Password spraying: {count} failed logins against several accounts from {ip} {period}."
+        targets = f"{alert.distinct_users} accounts" if alert.distinct_users else "several accounts"
+        return f"Password spraying: {count} failed logins against {targets} from {ip} {period}."
     if alert.rule_id == "success_after_failures":
         return (
             f"Successful login for user {user} from {ip} after repeated failures "

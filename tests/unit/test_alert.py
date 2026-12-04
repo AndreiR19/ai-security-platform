@@ -125,3 +125,27 @@ def test_first_seen_after_last_seen_is_rejected():
 def test_first_seen_equal_to_last_seen_is_accepted():
     moment = datetime(2026, 10, 1, 3, 0, 0, tzinfo=UTC)
     assert make_alert(first_seen=moment, last_seen=moment).first_seen == moment
+
+
+def test_distinct_users_defaults_to_none():
+    assert make_alert().distinct_users is None
+
+
+def spray_events():
+    return tuple(make_event(username=name) for name in "abcde" * 2)
+
+
+def test_distinct_users_within_bounds_is_accepted():
+    alert = make_alert(evidence=spray_events(), event_count=40, distinct_users=7)
+    assert alert.distinct_users == 7
+
+
+@pytest.mark.parametrize("distinct_users", [0, 4, 41])
+def test_distinct_users_out_of_bounds_is_rejected(distinct_users):
+    with pytest.raises(ValidationError):
+        make_alert(evidence=spray_events(), event_count=40, distinct_users=distinct_users)
+
+
+def test_alert_rejects_scoped_ipv6():
+    with pytest.raises(ValidationError):
+        make_alert(source_ip="fe80::1%eth0")

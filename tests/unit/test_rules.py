@@ -308,3 +308,9 @@ def test_long_success_after_failures_keeps_the_success():
     assert len(alert.evidence) == MAX_EVIDENCE_EVENTS
     assert alert.evidence[-1].outcome == "success"
     assert alert.last_seen == START + timedelta(seconds=60)
+
+
+def test_spraying_counts_distinct_users_over_all_events():
+    alert = detect_password_spraying(spray(USERS * 6))[0]
+    assert alert.distinct_users == len(set(USERS))
+    assert len({event.username for event in alert.evidence}) <= alert.distinct_users
