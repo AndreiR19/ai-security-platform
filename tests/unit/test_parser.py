@@ -90,3 +90,11 @@ def test_safe_preview_escapes_control_characters():
     preview = safe_preview("x\r\x1b[31my")
     assert "\r" not in preview
     assert "\x1b" not in preview
+
+
+def test_scoped_ipv6_line_is_skipped():
+    line = (
+        "Oct  1 03:00:00 host sshd[1]: Failed password for root "
+        "from fe80::1%\x1b[2J port 22 ssh2"
+    )
+    assert parse_line(line, 2026) is None

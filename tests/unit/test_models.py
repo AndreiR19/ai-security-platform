@@ -55,3 +55,15 @@ def test_event_is_immutable():
     event = make_event()
     with pytest.raises(ValidationError):
         event.username = "someone"
+
+
+@pytest.mark.parametrize("ip", ["fe80::1%eth0", "fe80::1%\x1b[2J", "fe80::1%" + "a" * 400])
+def test_scoped_ipv6_is_rejected(ip):
+    with pytest.raises(ValidationError):
+        AuthEvent(
+            timestamp=datetime(2026, 10, 1, tzinfo=UTC),
+            source_ip=ip,
+            username="root",
+            outcome="failure",
+            raw="x",
+        )

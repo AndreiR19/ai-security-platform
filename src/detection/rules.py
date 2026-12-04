@@ -99,6 +99,7 @@ def _make_alert(spec: RuleSpec, evidence: Sequence[AuthEvent], per_user: bool) -
         last_seen=evidence[-1].timestamp,
         evidence=_cap(evidence),
         event_count=len(evidence),
+        distinct_users=len({event.username for event in evidence}),
     )
 
 
