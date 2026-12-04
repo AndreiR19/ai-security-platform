@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Iterable
 from typing import Literal
 
@@ -35,11 +36,17 @@ class AnalysisResult(BaseModel):
     severity_downgraded: bool
 
 
-def analyze_alert(alert: Alert, backend: LLMBackend, retries: int = 1) -> AnalysisResult:
+def analyze_alert(
+    alert: Alert, backend: LLMBackend, retries: int = 1, retry_delay: float = 0.0
+) -> AnalysisResult:
     if retries < 0:
         raise ValueError("retries must be >= 0")
+    if retry_delay < 0:
+        raise ValueError("retry_delay must be >= 0")
     user_prompt = build_user_prompt(alert)
     for attempt in range(1, retries + 2):
+        if attempt > 1 and retry_delay:
+            time.sleep(retry_delay)
         try:
             report = _ask_backend(backend, user_prompt, attempt)
         except RateLimitError:
@@ -58,7 +65,11 @@ def analyze_alert(alert: Alert, backend: LLMBackend, retries: int = 1) -> Analys
 
 
 def analyze_alerts(
-    alerts: Iterable[Alert], backend: LLMBackend, max_llm_alerts: int, retries: int = 1
+    alerts: Iterable[Alert],
+    backend: LLMBackend,
+    max_llm_alerts: int,
+    retries: int = 1,
+    retry_delay: float = 0.0,
 ) -> list[AnalysisResult]:
     if max_llm_alerts < 0:
         raise ValueError("max_llm_alerts must be >= 0")
@@ -69,7 +80,7 @@ def analyze_alerts(
         if stopped:
             results.append(_result(alert, template_report(alert), stopped))
             continue
-        result = analyze_alert(alert, backend, retries)
+        result = analyze_alert(alert, backend, retries, retry_delay)
         stopped = result.source if result.source in _STOP_SOURCES else None
         results.append(result)
     deferred = ordered[max_llm_alerts:]
@@ -85,7 +96,7 @@ def _ask_backend(backend: LLMBackend, user_prompt: str, attempt: int) -> Analyst
     except (RateLimitError, BackendUnavailableError, PermanentBackendError):
         raise
     except BackendError as error:
-        logger.warning("attempt %d: backend failed (%s)", attempt, type(error).__name__)
+        logger.warning("attempt %d: backend failed (%s)", attempt, ascii(str(error))[:80])
         return None
     if len(raw) > MAX_RESPONSE_CHARS:
         logger.warning("attempt %d: response too long (%d chars)", attempt, len(raw))

@@ -17,6 +17,7 @@ MODEL_ENV = "GEMINI_MODEL"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 SAMPLES_DIR = Path(__file__).resolve().parents[1] / "data" / "samples"
 MAX_ENV_FILE_BYTES = 4096
+RETRY_DELAY_SECONDS = 2.0
 
 FAKE_RESPONSE = json.dumps(
     {
@@ -112,7 +113,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         parser.error(f"cannot read {args.log}: {error.strerror}")
 
-    results = analyze_alerts(run_rules(events), backend, args.max_llm_alerts)
+    delay = RETRY_DELAY_SECONDS if args.backend == "gemini" else 0.0
+    results = analyze_alerts(
+        run_rules(events), backend, args.max_llm_alerts, retry_delay=delay
+    )
     for result in results:
         sys.stdout.write(json.dumps(result_line(result, args.backend)) + "\n")
     logger.info("%d alerts analyzed with backend %s", len(results), args.backend)

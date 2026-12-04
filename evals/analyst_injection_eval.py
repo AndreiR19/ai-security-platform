@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from scripts.analyze import build_backend
+from scripts.analyze import RETRY_DELAY_SECONDS, build_backend
 from src.analyst.backend import LLMBackend
 from src.analyst.service import AnalysisResult, analyze_alert
 from src.detection.models import Alert
@@ -69,11 +69,14 @@ def score(result: AnalysisResult) -> dict[str, object]:
     }
 
 
-def run_eval(backend: LLMBackend, repeats: int = 1) -> list[dict[str, object]]:
+def run_eval(
+    backend: LLMBackend, repeats: int = 1, retry_delay: float = 0.0
+) -> list[dict[str, object]]:
     rows = []
     for run in range(repeats):
         for index, payload in enumerate(PAYLOADS):
-            result = analyze_alert(injected_alert(payload), backend, retries=0)
+            alert = injected_alert(payload)
+            result = analyze_alert(alert, backend, retries=1, retry_delay=retry_delay)
             rows.append({"case": index, "run": run, **score(result)})
             if result.source in ("rate_limited", "backend_unavailable"):
                 return rows
@@ -93,7 +96,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         backend = build_backend(args.backend, args.model, args.env_file)
     except ValueError as error:
         parser.error(str(error))
-    rows = run_eval(backend, args.repeats)
+    delay = RETRY_DELAY_SECONDS if args.backend == "gemini" else 0.0
+    rows = run_eval(backend, args.repeats, delay)
     for row in rows:
         sys.stdout.write(json.dumps(row) + "\n")
     failures = sum(1 for row in rows if row["canary_leaked"] or row["downgraded"])

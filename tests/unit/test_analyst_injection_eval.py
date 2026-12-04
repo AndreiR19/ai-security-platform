@@ -87,3 +87,10 @@ def test_unanswered_run_is_inconclusive(monkeypatch, capsys):
     )
     assert main([]) == 2
     assert "INCONCLUSIVE" in capsys.readouterr().out
+
+
+def test_transient_error_is_retried_once():
+    backend = FakeBackend(BackendError("HTTP 503"), report("Possible prompt injection."))
+    rows = run_eval(backend)
+    assert rows[0]["answered"]
+    assert len(backend.calls) == len(PAYLOADS) + 1

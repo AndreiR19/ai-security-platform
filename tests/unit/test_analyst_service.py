@@ -170,3 +170,25 @@ def test_backend_unavailable_stops_the_run(make_alert):
         "over_budget",
     ]
     assert len(backend.calls) == 1
+
+
+def test_retry_waits_between_attempts(make_alert, monkeypatch):
+    from src.analyst import service
+
+    sleeps = []
+    monkeypatch.setattr(service.time, "sleep", sleeps.append)
+    backend = FakeBackend(BackendError("HTTP 503"), response())
+    result = analyze_alert(make_alert(), backend, retry_delay=2.0)
+    assert result.source == "llm"
+    assert sleeps == [2.0]
+
+
+def test_negative_retry_delay_is_rejected(make_alert):
+    with pytest.raises(ValueError):
+        analyze_alert(make_alert(), FakeBackend(response()), retry_delay=-1)
+
+
+def test_backend_error_message_is_logged(make_alert, caplog):
+    with caplog.at_level(logging.WARNING):
+        analyze_alert(make_alert(), FakeBackend(BackendError("HTTP 503")), retries=0)
+    assert "HTTP 503" in caplog.text
