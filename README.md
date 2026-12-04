@@ -43,6 +43,25 @@ pip install -r requirements.txt
 pytest -v
 ```
 
+## AI analyst
+
+`scripts/analyze.py` runs detection and adds a triage report to each alert. Output is one JSON line per alert; `analysis.source` says where the report came from (`llm`, `fallback`, `over_budget`, `rate_limited`, `backend_unavailable`), `analysis.backend` names the backend, and `analysis.ai_generated` marks real model output. The detector's `severity` is never replaced; `severity_downgraded` flags a model that rated an alert lower.
+
+```powershell
+# Local development, no API call
+python -m scripts.analyze data/samples/auth.log --year 2026 --backend fake
+
+# Google Gemini: copy .env.example to .env and set GEMINI_API_KEY (.env is git-ignored)
+python -m scripts.analyze data/samples/auth.log --year 2026 --backend gemini --max-llm-alerts 2
+
+# Prompt-injection canary eval (5 calls per repeat with --backend gemini)
+python -m evals.analyst_injection_eval --backend gemini --repeats 1
+```
+
+The eval exits 0 when every case was answered without a leak or downgrade, 1 on any failure, and 2 (`INCONCLUSIVE`) when some cases got no model answer (rate limit, blocked prompt, bad key). Never put real logs in `data/samples/`.
+
+`--backend gemini` only reads logs under `data/samples/` (synthetic data); the free tier may use inputs to improve Google's products. After an HTTP 429 the run stops calling the API and the remaining alerts get the template report.
+
 ## Run with Docker Compose
 
 `compose.yaml` defines the `detector` service with the same hardening as the `docker run` command below (non-root user, read-only filesystem, no network, all capabilities dropped, no privilege escalation, memory/CPU/process limits, logs mounted read-only). Build and run detection on the sample logs:
