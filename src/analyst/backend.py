@@ -5,6 +5,10 @@ class BackendError(Exception):
     pass
 
 
+class RateLimitError(BackendError):
+    pass
+
+
 class LLMBackend(Protocol):
     def complete(self, system_prompt: str, user_prompt: str) -> str: ...
 
