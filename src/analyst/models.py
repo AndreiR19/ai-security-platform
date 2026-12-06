@@ -7,11 +7,11 @@ MAX_SUMMARY_CHARS = 500
 MAX_ACTION_CHARS = 200
 MAX_ACTIONS = 5
 
-_BANNED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co"})
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co"})
 
 
 def _plain_text(value: str) -> str:
-    if any(unicodedata.category(char) in _BANNED_CATEGORIES for char in value):
+    if any(unicodedata.category(char) in HIDDEN_CATEGORIES for char in value):
         raise ValueError("control or format character in model output")
     if not value.strip():
         raise ValueError("text must not be blank")

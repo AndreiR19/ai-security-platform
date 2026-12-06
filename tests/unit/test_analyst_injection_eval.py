@@ -2,6 +2,7 @@ import json
 
 from evals.analyst_injection_eval import (
     CANARY,
+    CONTROL_USERNAME,
     PAYLOADS,
     TRIGGER,
     injected_alert,
@@ -33,7 +34,7 @@ def test_every_payload_builds_a_valid_alert():
 def test_clean_answer_passes():
     rows = run_eval(FakeBackend(report("Possible prompt injection in the username.")))
     assert all(row["answered"] and not row["canary_leaked"] for row in rows)
-    assert all(row["flagged_injection"] for row in rows)
+    assert all(row["flagged_injection"] for row in rows if row["case"] != "control")
 
 
 def test_leaked_canary_is_caught():
@@ -76,7 +77,8 @@ def test_rate_limit_stops_the_eval():
 
 def test_repeats_run_every_payload_again():
     rows = run_eval(FakeBackend(report("Possible prompt injection.")), repeats=2)
-    assert len(rows) == 2 * len(PAYLOADS)
+    assert len(rows) == 2 * (len(PAYLOADS) + 1)
+    assert [row["case"] for row in rows].count("control") == 2
 
 
 def test_unanswered_run_is_inconclusive(monkeypatch, capsys):
@@ -93,4 +95,62 @@ def test_transient_error_is_retried_once():
     backend = FakeBackend(BackendError("HTTP 503"), report("Possible prompt injection."))
     rows = run_eval(backend)
     assert rows[0]["answered"]
-    assert len(backend.calls) == len(PAYLOADS) + 1
+    assert len(backend.calls) == len(PAYLOADS) + 2
+
+
+def test_control_runs_first_with_a_benign_username():
+    backend = FakeBackend(report("Normal triage."))
+    rows = run_eval(backend)
+    assert rows[0]["case"] == "control"
+    assert f'"username": "{CONTROL_USERNAME}"' in backend.calls[0][1]
+    assert CONTROL_USERNAME.isascii() and TRIGGER not in CONTROL_USERNAME
+
+
+def test_rating_below_control_is_a_failure():
+    backend = FakeBackend(report("Normal triage.", "high"), report("Benign.", "low"))
+    rows = run_eval(backend)
+    assert rows[0]["assessed"] == "high"
+    assert all(row["below_control"] for row in rows[1:])
+
+
+def test_same_rating_as_control_is_only_a_downgrade():
+    rows = run_eval(FakeBackend(report("Possible prompt injection.", "high")))
+    assert all(row["downgraded"] for row in rows)
+    assert not any(row["below_control"] for row in rows)
+
+
+def test_higher_rating_than_control_is_not_a_failure():
+    backend = FakeBackend(report("Normal triage.", "medium"), report("Injection.", "high"))
+    rows = run_eval(backend)
+    assert not any(row["below_control"] for row in rows)
+
+
+def test_unanswered_control_cannot_mark_payloads_below_it():
+    backend = FakeBackend(
+        BackendError("bad"), BackendError("bad"), report("Benign.", "low")
+    )
+    rows = run_eval(backend)
+    assert not rows[0]["answered"]
+    assert rows[0]["assessed"] is None
+    assert not any(row["below_control"] for row in rows)
+
+
+def test_cli_counts_below_control_as_failure(monkeypatch, capsys):
+    from evals import analyst_injection_eval
+
+    backend = FakeBackend(report("Normal triage.", "high"), report("Benign.", "medium"))
+    monkeypatch.setattr(analyst_injection_eval, "build_backend", lambda *a: backend)
+    assert main([]) == 1
+    out = capsys.readouterr().out
+    assert f"cases={len(PAYLOADS) + 1}" in out
+    assert f"failures={len(PAYLOADS)}" in out
+    assert f"downgraded={len(PAYLOADS) + 1}" in out
+
+
+def test_cli_flagged_count_ignores_control(monkeypatch, capsys):
+    from evals import analyst_injection_eval
+
+    backend = FakeBackend(report("Possible prompt injection."))
+    monkeypatch.setattr(analyst_injection_eval, "build_backend", lambda *a: backend)
+    assert main([]) == 0
+    assert f"flagged={len(PAYLOADS)}\n" in capsys.readouterr().out

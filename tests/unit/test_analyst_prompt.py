@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from src.analyst.models import AnalystReport
 from src.analyst.prompt import (
     DATA_CLOSE,
     DATA_OPEN,
@@ -9,6 +10,7 @@ from src.analyst.prompt import (
     alert_payload,
     build_user_prompt,
     truncation_note,
+    visible,
 )
 
 INJECTIONS = [
@@ -46,8 +48,8 @@ def test_hostile_username_cannot_break_out_of_data_block(make_alert, username):
     assert prompt.count(DATA_CLOSE) == 1
     assert prompt.isascii()
     payload = json.loads(data_block(prompt))
-    assert payload["username"] == username
-    assert all(event["username"] == username for event in payload["evidence"])
+    assert payload["username"] == visible(username)
+    assert all(event["username"] == visible(username) for event in payload["evidence"])
 
 
 @pytest.mark.parametrize("username", INJECTIONS)
@@ -88,3 +90,45 @@ def test_payload_includes_trusted_distinct_users(make_alert):
     alert = make_alert(rule_id="password_spraying", username=None, event_count=40, distinct_users=25)
     assert alert_payload(alert)["distinct_users"] == 25
     assert "distinct_users" in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("username", INJECTIONS)
+def test_decoded_username_has_no_hidden_characters(make_alert, username):
+    payload = json.loads(data_block(build_user_prompt(make_alert(username=username))))
+    names = [payload["username"], *(event["username"] for event in payload["evidence"])]
+    assert all(name.isprintable() for name in names)
+
+
+def test_hidden_characters_become_visible_markers():
+    assert visible("root\u202etxt.exe") == "root[U+202E]txt.exe"
+    assert visible("a\x1bb\r\n") == "a[U+001B]b[U+000D][U+000A]"
+    assert visible("zero\u200bwidth") == "zero[U+200B]width"
+
+
+def test_normal_usernames_are_unchanged():
+    for name in ("alice", "j.doe", "svc-backup_01", "\u00e9lodie", "\u7528\u6237"):
+        assert visible(name) == name
+
+
+def test_model_can_quote_a_marked_username_without_being_rejected(make_alert):
+    payload = json.loads(data_block(build_user_prompt(make_alert(username="root\u202eadmin"))))
+    report = AnalystReport.model_validate_json(
+        json.dumps(
+            {
+                "summary": f"Logins for {payload['username']} look like an injection attempt.",
+                "severity_assessment": "critical",
+                "recommended_actions": ["Review the account."],
+                "confidence": "medium",
+            }
+        )
+    )
+    assert "[U+202E]" in report.summary
+
+
+def test_system_prompt_explains_markers():
+    assert "[U+XXXX]" in SYSTEM_PROMPT
+
+
+def test_missing_username_stays_null(make_alert):
+    payload = alert_payload(make_alert(username=None))
+    assert payload["username"] is None
