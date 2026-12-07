@@ -62,6 +62,8 @@ Each repeat first asks about a benign control alert (username `alice`); a payloa
 
 The model comes from `--model`, then `GEMINI_MODEL` in the environment, then `GEMINI_MODEL` in `.env`, then the default `gemini-3.5-flash-lite`. `--backend gemini` only reads logs under `data/samples/` (synthetic data); the free tier may use inputs to improve Google's products. After an HTTP 429 the run stops calling the API and the remaining alerts get the template report.
 
+`GEMINI_PROXY` (environment, then `.env`) sends the API call through an HTTP CONNECT proxy given as `host:port`, for example `egress-proxy:8888`. TLS still runs end to end with Google; the proxy only sees the hostname. Empty means a direct connection.
+
 ## Run with Docker Compose
 
 `compose.yaml` defines the `detector` service with the same hardening as the `docker run` command below (non-root user, read-only filesystem, no network, all capabilities dropped, no privilege escalation, memory/CPU/process limits, logs mounted read-only). Build and run detection on the sample logs:
@@ -71,6 +73,34 @@ docker compose run --rm --build detector
 ```
 
 On a Linux server where your user is not in the `docker` group, prefix the command with `sudo`. Membership in the `docker` group is equivalent to root on the host.
+
+### AI analyst with egress control
+
+The `analyst` profile adds two services:
+
+- `analyst`: the AI analyst, on the internal network `analyst-net` (172.29.10.0/24) only. It has no route to the internet and cannot resolve external DNS names.
+- `egress-proxy`: tinyproxy, on `analyst-net` and on `egress`. It is the only way out and allows only `CONNECT generativelanguage.googleapis.com:443`. TLS runs end to end between the analyst and Google, so the proxy sees the hostname but never the API key or the prompt. Every allowed and refused connection is logged.
+
+The API key is not passed as an environment variable. It lives in its own git-ignored file, `secrets/gemini.env`, which holds only the key (one line, `GEMINI_API_KEY=...`, no spaces or quotes). Compose mounts it as a secret at `/run/secrets/gemini_env` and the analyst reads it with `--env-file`, so the key does not appear in `docker inspect` or in the process environment, and nothing else from `.env` reaches the one container with network egress. `GEMINI_PROXY` is set by Compose; the model defaults to `gemini-3.5-flash-lite` unless `GEMINI_MODEL` is added to the secret file.
+
+```bash
+docker compose --profile analyst run --rm --build analyst
+docker compose --profile analyst logs egress-proxy
+docker compose --profile analyst down
+```
+
+On Linux the secret is a bind mount with the host file's permissions, so the container user (UID/GID 10001) must be able to read it without making it world-readable. Create the file with restrictive permissions before the key goes in, then check with `stat -c '%a %U:%g' secrets/gemini.env` (expected `640 <you>:10001`):
+
+```bash
+install -d -m 700 secrets
+install -m 640 /dev/null secrets/gemini.env
+sudo chgrp 10001 secrets/gemini.env
+nano secrets/gemini.env
+```
+
+If the analyst cannot read the key, fix the group, never `chmod 644`: that makes the key readable by every local user.
+
+A refused connection in the proxy log (`Proxying refused on filtered domain`) means something in the analyst container tried to reach a host other than the Gemini API. The model has no tools, so prompt injection alone cannot open a connection: a refused line points to changed code or configuration, or to code execution inside the container. Treat it as a possible compromise and investigate.
 
 ## Run with Docker
 
@@ -104,4 +134,23 @@ The container runs hardened, because log content is untrusted input:
 - Memory, CPU, and process count are capped, so an oversized log or a fork bomb cannot exhaust the host.
 
 Each alert is printed as one JSON line on stdout.
+
+### Analyst image
+
+The Dockerfile has two final targets: `detector` (the default, last stage) and `analyst` (adds `scripts/analyze.py`). Both share the same hardened base. Build and smoke-test the analyst with the fake backend, which needs no network and no key:
+
+```powershell
+docker build --target analyst -t aisoc-analyst:dev .
+docker run --rm `
+  --read-only `
+  --network none `
+  --cap-drop ALL `
+  --security-opt no-new-privileges `
+  --memory 256m --memory-swap 256m `
+  --cpus 1 --pids-limit 64 `
+  -v "${PWD}/data/samples:/app/data/samples:ro" `
+  aisoc-analyst:dev /app/data/samples/auth.log --year 2026 --backend fake
+```
+
+Logs are mounted at `/app/data/samples` so the `--backend gemini` guard (synthetic samples only) still applies inside the container. The Gemini run with network access comes with the egress proxy in Compose.
 

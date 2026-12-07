@@ -5,6 +5,7 @@
 **/__pycache__
 **/*.pyc
 **/.env*
+**/secrets
 **/*.pem
 **/*.key
 **/scratch_*

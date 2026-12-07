@@ -12,14 +12,26 @@ from src.analyst.backend import (
 )
 
 API_HOST = "generativelanguage.googleapis.com"
+API_PORT = 443
 API_PATH = "/v1beta/models/{model}:generateContent"
 API_KEY_ENV = "GEMINI_API_KEY"
+PROXY_ENV = "GEMINI_PROXY"
 TIMEOUT_SECONDS = 30.0
 MAX_RESPONSE_BYTES = 64_000
 MAX_OUTPUT_TOKENS = 2048
 _MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9.\-]{0,63}")
 _API_KEY = re.compile(r"[A-Za-z0-9._\-]{20,128}")
+_PROXY = re.compile(r"(?P<host>[A-Za-z0-9][A-Za-z0-9.\-]{0,252}):(?P<port>[0-9]{1,5})")
 _UNAVAILABLE_STATUSES = frozenset({401, 403, 404})
+
+
+def parse_proxy(value: str) -> tuple[str, int] | None:
+    if not value:
+        return None
+    match = _PROXY.fullmatch(value)
+    if match is None or not 1 <= int(match["port"]) <= 65535:
+        raise ValueError(f"{PROXY_ENV} must be host:port")
+    return match["host"], int(match["port"])
 
 
 def build_request_body(system_prompt: str, user_prompt: str) -> dict[str, object]:
@@ -62,7 +74,13 @@ def parse_response(raw: bytes) -> str:
 
 
 class GeminiBackend:
-    def __init__(self, api_key: str, model: str, timeout: float = TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        timeout: float = TIMEOUT_SECONDS,
+        proxy: str = "",
+    ) -> None:
         if not api_key:
             raise ValueError(f"{API_KEY_ENV} is not set")
         if not _API_KEY.fullmatch(api_key):
@@ -72,10 +90,13 @@ class GeminiBackend:
         self._api_key = api_key
         self._path = API_PATH.format(model=model)
         self._timeout = timeout
+        self._proxy = parse_proxy(proxy)
 
     @classmethod
     def from_env(cls, model: str) -> "GeminiBackend":
-        return cls(os.environ.get(API_KEY_ENV, ""), model)
+        return cls(
+            os.environ.get(API_KEY_ENV, ""), model, proxy=os.environ.get(PROXY_ENV, "")
+        )
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         status, raw = self._post(build_request_body(system_prompt, user_prompt))
@@ -92,9 +113,7 @@ class GeminiBackend:
     def _post(self, payload: dict[str, object]) -> tuple[int, bytes]:
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json", "x-goog-api-key": self._api_key}
-        connection = http.client.HTTPSConnection(
-            API_HOST, timeout=self._timeout, context=ssl.create_default_context()
-        )
+        connection = self._connect()
         try:
             connection.request("POST", self._path, body=body, headers=headers)
             response = connection.getresponse()
@@ -103,3 +122,14 @@ class GeminiBackend:
             raise BackendError(type(error).__name__) from None
         finally:
             connection.close()
+
+    def _connect(self) -> http.client.HTTPSConnection:
+        context = ssl.create_default_context()
+        if self._proxy is None:
+            return http.client.HTTPSConnection(API_HOST, timeout=self._timeout, context=context)
+        proxy_host, proxy_port = self._proxy
+        connection = http.client.HTTPSConnection(
+            proxy_host, proxy_port, timeout=self._timeout, context=context
+        )
+        connection.set_tunnel(API_HOST, API_PORT)
+        return connection

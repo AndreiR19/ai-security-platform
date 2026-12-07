@@ -39,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
+      - run: docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < proxy/Dockerfile
       - run: docker compose config --quiet
       - run: docker build -t aisoc:ci .
       - run: |
@@ -56,6 +57,41 @@ jobs:
       - run: |
           docker run --rm \
             -v "$(pwd)/image.tar:/image.tar:ro" \
+            aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /image.tar \
+            --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+      - run: docker build --target analyst -t aisoc-analyst:ci .
+      - run: |
+          docker run --rm \
+            --read-only \
+            --network none \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --memory 256m --memory-swap 256m \
+            --cpus 1 --pids-limit 64 \
+            -v "$(pwd)/data/samples:/app/data/samples:ro" \
+            aisoc-analyst:ci /app/data/samples/auth.log --year 2026 --backend fake > reports.jsonl
+          test "$(wc -l < reports.jsonl)" -eq 4
+          test "$(grep -c '"ai_generated": false' reports.jsonl)" -eq 4
+      - run: docker save aisoc-analyst:ci -o analyst.tar
+      - run: |
+          docker run --rm \
+            -v "$(pwd)/analyst.tar:/image.tar:ro" \
+            aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /image.tar \
+            --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+      - run: docker compose --profile analyst build egress-proxy analyst
+      - run: |
+          mkdir -p secrets
+          touch secrets/gemini.env
+          docker compose --profile analyst up -d egress-proxy
+          docker compose --profile analyst run --rm --no-deps -T --entrypoint python analyst - < tests/container/egress_check.py
+      - run: docker compose --profile analyst logs --no-log-prefix egress-proxy
+        if: always()
+      - run: docker save aisoc-proxy:dev -o proxy.tar
+      - run: |
+          docker run --rm \
+            -v "$(pwd)/proxy.tar:/image.tar:ro" \
             aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --input /image.tar \
             --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1

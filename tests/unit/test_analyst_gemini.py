@@ -1,5 +1,6 @@
 import http.client
 import json
+import ssl
 from typing import ClassVar
 
 import pytest
@@ -15,8 +16,10 @@ from src.analyst.gemini import (
     API_HOST,
     API_KEY_ENV,
     MAX_RESPONSE_BYTES,
+    PROXY_ENV,
     GeminiBackend,
     build_request_body,
+    parse_proxy,
     parse_response,
 )
 
@@ -47,14 +50,21 @@ class FakeConnection:
     body = gemini_reply()
     error: BaseException | None = None
 
-    def __init__(self, host: str, timeout: float, context: object) -> None:
+    def __init__(
+        self, host: str, port: int | None = None, *, timeout: float, context: object
+    ) -> None:
         self.host = host
+        self.port = port
+        self.tunnel: tuple[str, int] | None = None
         self.timeout = timeout
         self.context = context
         self.closed = False
         self.sent: tuple[str, str, bytes, dict[str, str]] | None = None
         self.response = FakeResponse(self.status, self.body)
         FakeConnection.instances.append(self)
+
+    def set_tunnel(self, host: str, port: int) -> None:
+        self.tunnel = (host, port)
 
     def request(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> None:
         if self.error is not None:
@@ -314,3 +324,98 @@ def test_safety_finish_is_permanent():
 def test_backend_accepts_dotted_key_format():
     key = "AQ." + "A" * 50
     assert GeminiBackend(key, "gemini-test-1.0")._api_key == key
+
+
+def test_parse_proxy_empty_means_direct():
+    assert parse_proxy("") is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("egress-proxy:8888", ("egress-proxy", 8888)),
+        ("10.0.0.5:3128", ("10.0.0.5", 3128)),
+        ("proxy.internal:1", ("proxy.internal", 1)),
+        ("p:65535", ("p", 65535)),
+    ],
+)
+def test_parse_proxy_accepts_host_and_port(value: str, expected: tuple[str, int]):
+    assert parse_proxy(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "egress-proxy",
+        "egress-proxy:",
+        ":8888",
+        "egress-proxy:0",
+        "egress-proxy:65536",
+        "egress-proxy:99999",
+        "egress-proxy:88a8",
+        "http://egress-proxy:8888",
+        "user:secret@egress-proxy:8888",
+        "egress-proxy:8888/path",
+        "[::1]:8888",
+        "egress proxy:8888",
+        "egress-proxy:8888\n",
+        "-proxy:8888",
+        "egress-proxy:٨٨",
+    ],
+)
+def test_parse_proxy_rejects_malformed_values(value: str):
+    with pytest.raises(ValueError, match=PROXY_ENV):
+        parse_proxy(value)
+
+
+def test_parse_proxy_error_does_not_echo_value():
+    with pytest.raises(ValueError) as caught:
+        parse_proxy("user:hunter2@egress-proxy:8888")
+    assert "hunter2" not in str(caught.value)
+
+
+def test_backend_rejects_malformed_proxy():
+    with pytest.raises(ValueError, match=PROXY_ENV):
+        GeminiBackend(TEST_KEY, "gemini-test-1.0", proxy="http://egress-proxy:8888")
+
+
+def test_without_proxy_connects_directly(connection):
+    make_backend().complete("system", "user")
+    conn = connection.instances[0]
+    assert conn.host == API_HOST
+    assert conn.port is None
+    assert conn.tunnel is None
+
+
+def test_with_proxy_tunnels_to_fixed_host(connection):
+    backend = GeminiBackend(TEST_KEY, "gemini-test-1.0", proxy="egress-proxy:8888")
+    assert backend.complete("system", "user") == REPORT_TEXT
+    conn = connection.instances[0]
+    assert (conn.host, conn.port) == ("egress-proxy", 8888)
+    assert conn.tunnel == (API_HOST, 443)
+    assert isinstance(conn.context, ssl.SSLContext)
+    assert conn.context.check_hostname is True
+    assert conn.sent is not None
+    assert conn.sent[3]["x-goog-api-key"] == TEST_KEY
+
+
+def test_proxy_tunnel_failure_becomes_backend_error(connection):
+    connection.error = OSError("Tunnel connection failed: 403 Forbidden")
+    backend = GeminiBackend(TEST_KEY, "gemini-test-1.0", proxy="egress-proxy:8888")
+    with pytest.raises(BackendError):
+        backend.complete("system", "user")
+    assert connection.instances[0].closed
+
+
+def test_from_env_reads_proxy(monkeypatch: pytest.MonkeyPatch, connection):
+    monkeypatch.setenv(API_KEY_ENV, ENV_KEY)
+    monkeypatch.setenv(PROXY_ENV, "egress-proxy:8888")
+    GeminiBackend.from_env("gemini-test-1.0").complete("system", "user")
+    assert connection.instances[0].tunnel == (API_HOST, 443)
+
+
+def test_from_env_without_proxy_is_direct(monkeypatch: pytest.MonkeyPatch, connection):
+    monkeypatch.setenv(API_KEY_ENV, ENV_KEY)
+    monkeypatch.delenv(PROXY_ENV, raising=False)
+    GeminiBackend.from_env("gemini-test-1.0").complete("system", "user")
+    assert connection.instances[0].tunnel is None
