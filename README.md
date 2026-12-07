@@ -107,3 +107,22 @@ The container runs hardened, because log content is untrusted input:
 
 Each alert is printed as one JSON line on stdout.
 
+### Analyst image
+
+The Dockerfile has two final targets: `detector` (the default, last stage) and `analyst` (adds `scripts/analyze.py`). Both share the same hardened base. Build and smoke-test the analyst with the fake backend, which needs no network and no key:
+
+```powershell
+docker build --target analyst -t aisoc-analyst:dev .
+docker run --rm `
+  --read-only `
+  --network none `
+  --cap-drop ALL `
+  --security-opt no-new-privileges `
+  --memory 256m --memory-swap 256m `
+  --cpus 1 --pids-limit 64 `
+  -v "${PWD}/data/samples:/app/data/samples:ro" `
+  aisoc-analyst:dev /app/data/samples/auth.log --year 2026 --backend fake
+```
+
+Logs are mounted at `/app/data/samples` so the `--backend gemini` guard (synthetic samples only) still applies inside the container. The Gemini run with network access comes with the egress proxy in Compose.
+
