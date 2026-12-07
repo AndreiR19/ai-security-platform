@@ -59,3 +59,23 @@ jobs:
             aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --input /image.tar \
             --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+      - run: docker build --target analyst -t aisoc-analyst:ci .
+      - run: |
+          docker run --rm \
+            --read-only \
+            --network none \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --memory 256m --memory-swap 256m \
+            --cpus 1 --pids-limit 64 \
+            -v "$(pwd)/data/samples:/app/data/samples:ro" \
+            aisoc-analyst:ci /app/data/samples/auth.log --year 2026 --backend fake > reports.jsonl
+          test "$(wc -l < reports.jsonl)" -eq 4
+          test "$(grep -c '"ai_generated": false' reports.jsonl)" -eq 4
+      - run: docker save aisoc-analyst:ci -o analyst.tar
+      - run: |
+          docker run --rm \
+            -v "$(pwd)/analyst.tar:/image.tar:ro" \
+            aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /image.tar \
+            --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
