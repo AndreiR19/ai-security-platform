@@ -81,7 +81,7 @@ The `analyst` profile adds two services:
 - `analyst`: the AI analyst, on the internal network `analyst-net` (172.29.10.0/24) only. It has no route to the internet and cannot resolve external DNS names.
 - `egress-proxy`: tinyproxy, on `analyst-net` and on `egress`. It is the only way out and allows only `CONNECT generativelanguage.googleapis.com:443`. TLS runs end to end between the analyst and Google, so the proxy sees the hostname but never the API key or the prompt. Every allowed and refused connection is logged.
 
-The API key is not passed as an environment variable. `.env` is mounted as a Compose secret at `/run/secrets/gemini_env` and read with `--env-file`, so the key does not appear in `docker inspect` or in the process environment. `GEMINI_PROXY` is set by Compose and overrides the value in `.env`.
+The API key is not passed as an environment variable. It lives in its own git-ignored file, `secrets/gemini.env`, which holds only the key (one line, `GEMINI_API_KEY=...`, no spaces or quotes). Compose mounts it as a secret at `/run/secrets/gemini_env` and the analyst reads it with `--env-file`, so the key does not appear in `docker inspect` or in the process environment, and nothing else from `.env` reaches the one container with network egress. `GEMINI_PROXY` is set by Compose; the model defaults to `gemini-3.5-flash-lite` unless `GEMINI_MODEL` is added to the secret file.
 
 ```bash
 docker compose --profile analyst run --rm --build analyst
@@ -89,14 +89,18 @@ docker compose --profile analyst logs egress-proxy
 docker compose --profile analyst down
 ```
 
-On Linux the secret is a bind mount with the host file's permissions, so the container user (UID/GID 10001) must be able to read `.env` without making it world-readable:
+On Linux the secret is a bind mount with the host file's permissions, so the container user (UID/GID 10001) must be able to read it without making it world-readable. Create the file with restrictive permissions before the key goes in, then check with `stat -c '%a %U:%g' secrets/gemini.env` (expected `640 <you>:10001`):
 
 ```bash
-sudo chgrp 10001 .env
-chmod 640 .env
+install -d -m 700 secrets
+install -m 640 /dev/null secrets/gemini.env
+sudo chgrp 10001 secrets/gemini.env
+nano secrets/gemini.env
 ```
 
-A refused connection in the proxy log (`Proxying refused on filtered domain`) means something in the analyst container tried to reach a host other than the Gemini API; treat it as a possible compromise or prompt injection.
+If the analyst cannot read the key, fix the group, never `chmod 644`: that makes the key readable by every local user.
+
+A refused connection in the proxy log (`Proxying refused on filtered domain`) means something in the analyst container tried to reach a host other than the Gemini API. The model has no tools, so prompt injection alone cannot open a connection: a refused line points to changed code or configuration, or to code execution inside the container. Treat it as a possible compromise and investigate.
 
 ## Run with Docker
 

@@ -101,4 +101,4 @@ networks:
 
 secrets:
   gemini_env:
-    file: ./.env
+    file: ./secrets/gemini.env

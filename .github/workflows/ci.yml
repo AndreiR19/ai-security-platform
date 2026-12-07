@@ -82,7 +82,8 @@ jobs:
             --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
       - run: docker compose --profile analyst build egress-proxy analyst
       - run: |
-          touch .env
+          mkdir -p secrets
+          touch secrets/gemini.env
           docker compose --profile analyst up -d egress-proxy
           docker compose --profile analyst run --rm --no-deps -T --entrypoint python analyst - < tests/container/egress_check.py
       - run: docker compose --profile analyst logs --no-log-prefix egress-proxy
