@@ -1,6 +1,8 @@
 services:
   detector:
-    build: .
+    build:
+      context: .
+      target: detector
     image: aisoc:dev
     pull_policy: never
     user: "10001:10001"
@@ -24,3 +26,79 @@ services:
         bind:
           create_host_path: false
     command: ["/data/auth.log", "--year", "2026"]
+
+  egress-proxy:
+    profiles: ["analyst"]
+    build: ./proxy
+    image: aisoc-proxy:dev
+    pull_policy: never
+    user: "10002:10002"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: "64m"
+    memswap_limit: "64m"
+    cpus: 0.5
+    pids_limit: 32
+    ulimits:
+      core: 0
+    networks:
+      - analyst-net
+      - egress
+
+  analyst:
+    profiles: ["analyst"]
+    build:
+      context: .
+      target: analyst
+    image: aisoc-analyst:dev
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: "256m"
+    memswap_limit: "256m"
+    cpus: 1
+    pids_limit: 64
+    ulimits:
+      core: 0
+    networks:
+      - analyst-net
+    depends_on:
+      - egress-proxy
+    environment:
+      GEMINI_PROXY: "egress-proxy:8888"
+    secrets:
+      - gemini_env
+    volumes:
+      - type: bind
+        source: ./data/samples
+        target: /app/data/samples
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - "/app/data/samples/auth.log"
+      - "--year"
+      - "2026"
+      - "--backend"
+      - "gemini"
+      - "--env-file"
+      - "/run/secrets/gemini_env"
+
+networks:
+  analyst-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.10.0/24
+  egress: {}
+
+secrets:
+  gemini_env:
+    file: ./.env

@@ -74,6 +74,30 @@ docker compose run --rm --build detector
 
 On a Linux server where your user is not in the `docker` group, prefix the command with `sudo`. Membership in the `docker` group is equivalent to root on the host.
 
+### AI analyst with egress control
+
+The `analyst` profile adds two services:
+
+- `analyst`: the AI analyst, on the internal network `analyst-net` (172.29.10.0/24) only. It has no route to the internet and cannot resolve external DNS names.
+- `egress-proxy`: tinyproxy, on `analyst-net` and on `egress`. It is the only way out and allows only `CONNECT generativelanguage.googleapis.com:443`. TLS runs end to end between the analyst and Google, so the proxy sees the hostname but never the API key or the prompt. Every allowed and refused connection is logged.
+
+The API key is not passed as an environment variable. `.env` is mounted as a Compose secret at `/run/secrets/gemini_env` and read with `--env-file`, so the key does not appear in `docker inspect` or in the process environment. `GEMINI_PROXY` is set by Compose and overrides the value in `.env`.
+
+```bash
+docker compose --profile analyst run --rm --build analyst
+docker compose --profile analyst logs egress-proxy
+docker compose --profile analyst down
+```
+
+On Linux the secret is a bind mount with the host file's permissions, so the container user (UID/GID 10001) must be able to read `.env` without making it world-readable:
+
+```bash
+sudo chgrp 10001 .env
+chmod 640 .env
+```
+
+A refused connection in the proxy log (`Proxying refused on filtered domain`) means something in the analyst container tried to reach a host other than the Gemini API; treat it as a possible compromise or prompt injection.
+
 ## Run with Docker
 
 Build the image:
