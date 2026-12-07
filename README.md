@@ -62,6 +62,8 @@ Each repeat first asks about a benign control alert (username `alice`); a payloa
 
 The model comes from `--model`, then `GEMINI_MODEL` in the environment, then `GEMINI_MODEL` in `.env`, then the default `gemini-3.5-flash-lite`. `--backend gemini` only reads logs under `data/samples/` (synthetic data); the free tier may use inputs to improve Google's products. After an HTTP 429 the run stops calling the API and the remaining alerts get the template report.
 
+`GEMINI_PROXY` (environment, then `.env`) sends the API call through an HTTP CONNECT proxy given as `host:port`, for example `egress-proxy:8888`. TLS still runs end to end with Google; the proxy only sees the hostname. Empty means a direct connection.
+
 ## Run with Docker Compose
 
 `compose.yaml` defines the `detector` service with the same hardening as the `docker run` command below (non-root user, read-only filesystem, no network, all capabilities dropped, no privilege escalation, memory/CPU/process limits, logs mounted read-only). Build and run detection on the sample logs:

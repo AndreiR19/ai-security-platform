@@ -6,7 +6,7 @@ import pytest
 from scripts import analyze
 from scripts.analyze import build_backend, is_sample, main, read_env_value
 from src.analyst.backend import FakeBackend
-from src.analyst.gemini import API_KEY_ENV, GeminiBackend
+from src.analyst.gemini import API_KEY_ENV, PROXY_ENV, GeminiBackend
 
 SAMPLE_LOG = Path("data/samples/auth.log")
 KEY = "file-key-CCCCCCCCCCCCCCCCCCCC"
@@ -137,3 +137,25 @@ def test_model_resolution_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert analyze.resolve_model(None, tmp_path / "missing") == analyze.DEFAULT_MODEL
     monkeypatch.setenv(analyze.MODEL_ENV, "model-from-env")
     assert analyze.resolve_model(None, env_file) == "model-from-env"
+
+
+def test_proxy_resolution_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(API_KEY_ENV, KEY)
+    env_file = write_env(tmp_path, f"{PROXY_ENV}=proxy-from-file:3128\n")
+    monkeypatch.delenv(PROXY_ENV, raising=False)
+    assert build_backend("gemini", "gemini-test-1.0", tmp_path / "missing")._proxy is None
+    assert build_backend("gemini", "gemini-test-1.0", env_file)._proxy == ("proxy-from-file", 3128)
+    monkeypatch.setenv(PROXY_ENV, "proxy-from-env:8888")
+    assert build_backend("gemini", "gemini-test-1.0", env_file)._proxy == ("proxy-from-env", 8888)
+
+
+def test_malformed_proxy_is_a_clean_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv(API_KEY_ENV, KEY)
+    monkeypatch.setenv(PROXY_ENV, "user:hunter2@egress-proxy:8888")
+    with pytest.raises(SystemExit):
+        main([str(SAMPLE_LOG), "--year", "2026", "--backend", "gemini"])
+    err = capsys.readouterr().err
+    assert PROXY_ENV in err
+    assert "hunter2" not in err

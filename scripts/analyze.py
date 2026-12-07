@@ -8,7 +8,7 @@ from pathlib import Path
 
 from scripts.detect import alert_summary
 from src.analyst.backend import FakeBackend, LLMBackend
-from src.analyst.gemini import API_KEY_ENV, GeminiBackend
+from src.analyst.gemini import API_KEY_ENV, PROXY_ENV, GeminiBackend
 from src.analyst.service import AnalysisResult, analyze_alerts
 from src.detection.engine import run_rules
 from src.ingestion.parser import parse_file
@@ -62,7 +62,8 @@ def build_backend(name: str, model: str | None, env_file: Path) -> LLMBackend:
     if name == "fake":
         return FakeBackend(FAKE_RESPONSE)
     key = os.environ.get(API_KEY_ENV) or read_env_value(env_file, API_KEY_ENV) or ""
-    return GeminiBackend(key, resolve_model(model, env_file))
+    proxy = os.environ.get(PROXY_ENV) or read_env_value(env_file, PROXY_ENV) or ""
+    return GeminiBackend(key, resolve_model(model, env_file), proxy=proxy)
 
 
 def result_line(result: AnalysisResult, backend: str) -> dict[str, object]:
