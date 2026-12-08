@@ -1,6 +1,9 @@
 import http.client
 import json
+import math
 import ssl
+import threading
+import time
 from typing import ClassVar
 
 import pytest
@@ -44,6 +47,14 @@ class FakeResponse:
         return self._body[:limit]
 
 
+class FakeSocket:
+    def __init__(self) -> None:
+        self.shut_down = threading.Event()
+
+    def shutdown(self, how: int) -> None:
+        self.shut_down.set()
+
+
 class FakeConnection:
     instances: ClassVar[list["FakeConnection"]] = []
     status = 200
@@ -59,6 +70,7 @@ class FakeConnection:
         self.timeout = timeout
         self.context = context
         self.closed = False
+        self.sock: FakeSocket | None = FakeSocket()
         self.sent: tuple[str, str, bytes, dict[str, str]] | None = None
         self.response = FakeResponse(self.status, self.body)
         FakeConnection.instances.append(self)
@@ -84,7 +96,7 @@ def connection(monkeypatch: pytest.MonkeyPatch) -> type[FakeConnection]:
     FakeConnection.status = 200
     FakeConnection.body = gemini_reply()
     FakeConnection.error = None
-    monkeypatch.setattr(gemini.http.client, "HTTPSConnection", FakeConnection)
+    monkeypatch.setattr(gemini, "_InterruptibleHTTPSConnection", FakeConnection)
     return FakeConnection
 
 
@@ -419,3 +431,140 @@ def test_from_env_without_proxy_is_direct(monkeypatch: pytest.MonkeyPatch, conne
     monkeypatch.delenv(PROXY_ENV, raising=False)
     GeminiBackend.from_env("gemini-test-1.0").complete("system", "user")
     assert connection.instances[0].tunnel is None
+
+
+def slow_backend(deadline: float = 0.05) -> GeminiBackend:
+    return GeminiBackend(TEST_KEY, "gemini-test-1.0", deadline=deadline)
+
+
+def wait_for_shutdown(conn: FakeConnection) -> None:
+    assert conn.sock is not None
+    if not conn.sock.shut_down.wait(5):
+        raise AssertionError("watchdog never fired")
+
+
+@pytest.mark.parametrize("seconds", [0, -1, math.nan, math.inf, 600.5])
+@pytest.mark.parametrize("name", ["deadline", "timeout"])
+def test_backend_rejects_unusable_waits(name: str, seconds: float):
+    with pytest.raises(ValueError, match=name):
+        GeminiBackend(TEST_KEY, "gemini-test-1.0", **{name: seconds})
+
+
+def test_backend_accepts_wait_at_upper_bound():
+    GeminiBackend(TEST_KEY, "gemini-test-1.0", timeout=600, deadline=600)
+
+
+def test_trickling_headers_hit_the_deadline(connection, monkeypatch: pytest.MonkeyPatch):
+    def stalled(self: FakeConnection) -> FakeResponse:
+        wait_for_shutdown(self)
+        raise ConnectionResetError("socket shut down")
+
+    monkeypatch.setattr(FakeConnection, "getresponse", stalled)
+    started = time.monotonic()
+    with pytest.raises(BackendError, match="deadline exceeded"):
+        slow_backend().complete("system", "user")
+    assert time.monotonic() - started < 2
+    assert connection.instances[0].closed
+
+
+class TruncatedResponse(FakeResponse):
+    def __init__(self, conn: FakeConnection) -> None:
+        super().__init__(200, b"")
+        self._conn = conn
+
+    def read(self, limit: int) -> bytes:
+        wait_for_shutdown(self._conn)
+        return b'{"candidates": ['
+
+
+def test_body_cut_by_the_deadline_is_not_parsed(connection, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(FakeConnection, "getresponse", lambda self: TruncatedResponse(self))
+    with pytest.raises(BackendError, match="deadline exceeded"):
+        slow_backend().complete("system", "user")
+
+
+def test_deadline_counts_while_still_connecting(connection, monkeypatch: pytest.MonkeyPatch):
+    def slow_connect(self: FakeConnection, *args: object, **kwargs: object) -> None:
+        self.sock = None
+        time.sleep(0.2)
+        self.sock = FakeSocket()
+
+    monkeypatch.setattr(FakeConnection, "request", slow_connect)
+    with pytest.raises(BackendError, match="deadline exceeded"):
+        slow_backend().complete("system", "user")
+
+
+def test_fast_reply_stops_the_watchdog(connection):
+    before = threading.active_count()
+    assert slow_backend(deadline=5).complete("system", "user") == REPORT_TEXT
+    conn = connection.instances[0]
+    assert conn.sock is not None
+    assert not conn.sock.shut_down.is_set()
+    assert threading.active_count() == before
+
+
+def test_watchdog_keeps_trying_after_firing_without_a_socket(
+    connection, monkeypatch: pytest.MonkeyPatch
+):
+    def slow_connect(self: FakeConnection, *args: object, **kwargs: object) -> None:
+        self.sock = None
+        time.sleep(0.2)
+        self.sock = FakeSocket()
+
+    def stalled(self: FakeConnection) -> FakeResponse:
+        wait_for_shutdown(self)
+        raise ConnectionResetError("socket shut down")
+
+    monkeypatch.setattr(FakeConnection, "request", slow_connect)
+    monkeypatch.setattr(FakeConnection, "getresponse", stalled)
+    started = time.monotonic()
+    with pytest.raises(BackendError, match="deadline exceeded"):
+        slow_backend().complete("system", "user")
+    assert time.monotonic() - started < 2
+
+
+class FakeTLSSocket:
+    def __init__(self, conn: "gemini._InterruptibleHTTPSConnection") -> None:
+        self._conn = conn
+        self.reachable_during_handshake = False
+
+    def do_handshake(self) -> None:
+        self.reachable_during_handshake = self._conn.sock is self
+
+
+class FakeTLSContext:
+    def __init__(self) -> None:
+        self.wrapped: FakeTLSSocket | None = None
+        self.kwargs: dict[str, object] = {}
+
+    def wrap_socket(self, sock: object, **kwargs: object) -> FakeTLSSocket:
+        self.kwargs = kwargs
+        self.wrapped = FakeTLSSocket(self.conn)
+        return self.wrapped
+
+
+@pytest.mark.parametrize("tunnel", [False, True])
+def test_tls_socket_is_reachable_by_the_watchdog_during_handshake(
+    monkeypatch: pytest.MonkeyPatch, tunnel: bool
+):
+    monkeypatch.setattr(
+        http.client.HTTPConnection, "connect", lambda self: setattr(self, "sock", object())
+    )
+    context = FakeTLSContext()
+    host = "egress-proxy" if tunnel else API_HOST
+    conn = gemini._InterruptibleHTTPSConnection(host, 8888, timeout=1, context=context)
+    if tunnel:
+        conn.set_tunnel(API_HOST, 443)
+    context.conn = conn
+    conn.connect()
+    assert context.wrapped is not None
+    assert context.wrapped.reachable_during_handshake
+    assert context.kwargs == {"server_hostname": API_HOST, "do_handshake_on_connect": False}
+
+
+def test_backend_keeps_hostname_checks_on_the_real_connection():
+    conn = make_backend()._connect()
+    assert isinstance(conn, http.client.HTTPSConnection)
+    context = conn._tls_context
+    assert context.check_hostname is True
+    assert context.verify_mode == ssl.CERT_REQUIRED
