@@ -1,6 +1,6 @@
 # ADR 0002: AI analyst backend
 
-- Status: Proposed
+- Status: Accepted (2026-12-08)
 - Date: 2026-11-26
 
 ## Context
@@ -85,3 +85,32 @@ How it is built:
 - The eval shows Gemini is not clearly better than the template. Then drop the LLM.
 - The free tier's terms or limits change in a way that affects this project.
 - A local model becomes good enough on the available hardware.
+
+## Implementation (2026-12-08)
+
+The decision was built as described (PRs #23, #24, #26, #27). This section records where the build differs from the plan above, and the limits that were accepted. Where it conflicts with an earlier section, this section wins.
+
+### Changes from the plan
+
+- **HTTP client: standard library, no SDK.** `src/analyst/gemini.py` uses `http.client` over TLS with the default certificate checks. No new runtime dependency, nothing new to audit in the hash lock.
+- **API key: a key-only secret file, not an environment variable from `.env`.** Compose mounts `secrets/gemini.env` (git-ignored, only `GEMINI_API_KEY=`, mode 640, group = the container user) at `/run/secrets/gemini_env`. The key is sent in the `x-goog-api-key` header, never in the URL, and is never logged or echoed in an error.
+- **Egress control: an allowlisting forward proxy.** The analyst sits on an internal Docker network (`analyst-net`) with no route out and no external DNS. Its only way out is `egress-proxy` (tinyproxy, non-root, read-only), which accepts clients only from that subnet, allows `CONNECT` only to port 443, and only to the exact host `generativelanguage.googleapis.com` (default deny). TLS runs end to end through the tunnel, so the proxy never sees the key or the content. CI tests the policy on every PR.
+- **Deadlines.** Each socket operation has a 30 s timeout, and the whole request has a 60 s deadline enforced by a watchdog that shuts the socket down in every phase, including the TLS handshake. A deadline overrun counts as a transient error: one retry, then the template report.
+- **Run limits.** At most `--max-llm-alerts` (default 5) alerts per run go to Gemini, highest severity first; the rest get the template report (`over_budget`). A 429 or a 401/403/404 stops further calls in the run.
+- **Labelled output.** Every result carries `source` (`llm`, `fallback`, `over_budget`, `rate_limited`, `backend_unavailable`), `backend`, `ai_generated`, and `severity_downgraded`. The model's severity never replaces the detector's; a lower one is flagged as possible manipulation.
+- **Evaluation.** Built so far: `evals/analyst_injection_eval.py` (hostile usernames with a canary token, a clean control case per repeat, a check for a lowered severity). Not built yet: the broader eval from "How it is measured" (first-try JSON validity, invented facts, "insufficient evidence", latency).
+- **Model.** Default `gemini-3.5-flash-lite`, set with `--model` or `GEMINI_MODEL`.
+
+### Accepted limitations
+
+- **Residual channel to Google front ends (S7).** The proxy allows a hostname, not a tenant. Code running inside the analyst could use its own key, or domain fronting through Google's front ends, to send data out. The analyst has no tools, so prompt injection alone cannot do this; it needs changed code or config, or code execution in the container.
+- **DNS resolution cannot be interrupted.** `getaddrinfo` blocks outside the deadline's reach. Behind the proxy only Docker's embedded DNS resolves `egress-proxy`, so the exposure is small.
+- **Windows wake-up delay.** On Windows, a local `shutdown()` sometimes does not wake a waiting `select()` until the next byte arrives. The deployment target is Linux, where the deadline held exactly in tests.
+- **Late replies are discarded.** A reply that completes just as the deadline fires is treated as a failure. This is conservative; the alert still gets a retry or the template.
+- **Free-tier variability.** Gemini's own severity rating swings between runs (the clean control case was rated medium in some runs and critical in others), so a single downgrade is a signal to look at, not proof of an attack.
+
+### Still open
+
+- Worst case per alert is about 122 s (deadline, 2 s pause, retry). Options: no retry after a deadline overrun, or a deadline for the whole run.
+- Hardening follow-ups: fail closed when no proxy is configured (S4), wider egress tests (S5), a static proxy IP (S6).
+- The broader analyst eval described above.
