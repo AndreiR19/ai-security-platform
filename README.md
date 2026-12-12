@@ -102,6 +102,61 @@ If the analyst cannot read the key, fix the group, never `chmod 644`: that makes
 
 A refused connection in the proxy log (`Proxying refused on filtered domain`) means something in the analyst container tried to reach a host other than the Gemini API. The model has no tools, so prompt injection alone cannot open a connection: a refused line points to changed code or configuration, or to code execution inside the container. Treat it as a possible compromise and investigate.
 
+### Alert database (PostgreSQL)
+
+The `dashboard` profile adds `db`: PostgreSQL 18, pinned by digest, on the internal network `db-net` (no published port, no internet). On first start, it creates the schema from `db/schema.sql` and two login roles from `db/init/10-logins.sql`:
+
+| Login | Group role | Can do |
+|---|---|---|
+| `loader` | `aisoc_loader` | insert alerts and analyses, grow alert counters; no DELETE, no rewriting history |
+| `grafana` | `aisoc_reader` | SELECT only; read-only transactions and a 5 s statement timeout by default |
+
+Neither login can connect to the `postgres` or `template1` databases. `db/pg_hba.conf` allows network logins only for `loader` and `grafana`, only to `aisoc`, and only from the `db-net` subnet (172.29.20.0/24) with SCRAM. The superuser `postgres` can log in only inside the container with peer authentication (`docker compose exec db psql`); its password is never accepted over the network. The SELECT-only grants are the real boundary: a session can override its own role defaults (for example `SET statement_timeout = 0`), so limit who can edit Grafana dashboards.
+
+Each password lives in its own git-ignored file under `secrets/` and is read with psql `\set` + backticks, so it never appears in the process list, `docker inspect`, or the logs. Init refuses passwords shorter than 16 characters. Create them once:
+
+```bash
+install -d -m 700 secrets
+for name in pg_superuser_password pg_loader_password pg_grafana_password; do
+  [ -e "secrets/$name" ] && { echo "secrets/$name exists, skipping"; continue; }
+  install -m 640 /dev/null "secrets/$name"
+  python3 -I -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "secrets/$name"
+done
+sudo chgrp 999 secrets/pg_superuser_password
+sudo chgrp 10001 secrets/pg_loader_password
+sudo chgrp 472 secrets/pg_grafana_password
+```
+
+Check first with `getent group 999 10001 472`: any host user in one of these groups can read that file. GID 999 is allocated differently on each install and is often an existing system group. The `db` container runs as UID 999 with the extra groups 10001 and 472, so it can read all three files. The loader (UID 10001) and Grafana (GID 472) each read only their own password.
+
+```bash
+docker compose --profile dashboard up -d db
+docker compose --profile dashboard exec db psql aisoc
+```
+
+Init scripts run only when the `pgdata` volume is empty. To start over (this deletes all stored alerts), run `docker compose --profile dashboard down -v`. If init fails (for example a missing or short password file), run the same command before retrying: otherwise the next start prints `Skipping initialization` and runs a half-initialized database without the login roles.
+
+The password files are read only at first init. Editing a file later does not change the password in the database. To rotate one, change it in the database first, then write the same value to the file:
+
+```bash
+docker compose --profile dashboard exec db psql aisoc -c '\password loader'
+```
+
+`\password` hashes the new password on the client, so the plaintext never reaches the server or its logs.
+
+Test the schema in a throwaway container. The tests run in one transaction and roll it back:
+
+```bash
+docker run -d --name aisoc-schema-test --network none -e POSTGRES_PASSWORD=throwaway \
+  -v "$PWD/db:/db:ro" postgres:18-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+until docker exec aisoc-schema-test pg_isready -q -h 127.0.0.1; do sleep 1; done
+docker exec aisoc-schema-test psql -U postgres -v ON_ERROR_STOP=1 -q -f /db/schema.sql
+docker exec aisoc-schema-test psql -U postgres -v ON_ERROR_STOP=1 -q -f /db/tests/schema_test.sql
+docker rm -f -v aisoc-schema-test
+```
+
+Never run the schema tests against the deployed database.
+
 ## Run with Docker
 
 Build the image:
