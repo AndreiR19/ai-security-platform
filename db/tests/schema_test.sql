@@ -129,8 +129,38 @@ SELECT pg_temp.expect_count($$SELECT count(*) FROM (VALUES
 ) AS p(granted) WHERE granted$$, 2);
 
 SET ROLE test_reader;
-SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.alerts$$, 4);
-SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.analyses$$, 4);
+SELECT pg_temp.expect_error($$SELECT count(*) FROM aisoc.alerts$$, '42501');
+SELECT pg_temp.expect_error($$SELECT count(*) FROM aisoc.analyses$$, '42501');
+SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.alert_triage$$, 4);
+SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.analysis_history$$, 4);
+SELECT pg_temp.expect_count($$SELECT count(*) FROM (VALUES
+    (aisoc.display('root', true) = 'root'),
+    (aisoc.display(U&'\0430dmin', true) = '[U+0430]dmin'),
+    (aisoc.display(U&'adm\202Eni', true) = 'adm[U+202E]ni'),
+    (aisoc.display('=HYPERLINK("x")', true) = '''=HYPERLINK("x")'),
+    (aisoc.display('-cmd', true) = '''-cmd'),
+    (aisoc.display('@SUM(1)', false) = '''@SUM(1)'),
+    (aisoc.display(U&'Caf\00E9 ok', false) = U&'Caf\00E9 ok'),
+    (aisoc.display(U&'a\200Bb\202Ec\0007d', false) = 'a[U+200B]b[U+202E]c[U+0007]d'),
+    (aisoc.display('', false) = ''),
+    (aisoc.display(NULL, true) IS NULL),
+    (aisoc.display(U&'\+01D41Admin', true) = '[U+1D41A]dmin'),
+    (aisoc.display(U&'\+0E0041', true) = '[U+E0041]'),
+    (aisoc.display('[U+0430]dmin', true) = '[U+005B]U+0430]dmin'),
+    (aisoc.display('''=x', true) = '[U+0027]=x'),
+    (aisoc.display('[note]', false) = '[note]')
+) AS p(ok) WHERE ok$$, 15);
+SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.alert_triage WHERE username = '[U+0430]dmin'$$, 0);
+SELECT pg_temp.expect_count($$SELECT analysis_count FROM aisoc.alert_triage WHERE rule_id = 'success_after_failures' AND analysis_source = 'fallback' AND backend = 'template'$$, 2);
+SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.alert_triage WHERE username = 'Root' AND analysis_source IS NULL AND analysis_count = 0$$, 1);
+SELECT pg_temp.expect_count($$SELECT count(*) FROM aisoc.analysis_history WHERE recommended_actions = '1. Confirm with the account owner | 2. Review sessions from this IP'$$, 1);
+SELECT pg_temp.expect_count($$SELECT count(*) FROM (VALUES
+    (has_table_privilege('test_reader', 'aisoc.alert_triage', 'INSERT,UPDATE,DELETE,TRUNCATE')),
+    (has_table_privilege('test_reader', 'aisoc.analysis_history', 'INSERT,UPDATE,DELETE,TRUNCATE')),
+    (has_table_privilege('test_loader', 'aisoc.alert_triage', 'SELECT')),
+    (has_function_privilege('test_loader', 'aisoc.display(text, boolean)', 'EXECUTE')),
+    (has_function_privilege('test_outsider', 'aisoc.display(text, boolean)', 'EXECUTE'))
+) AS p(granted) WHERE granted$$, 0);
 SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre_technique, source_ip, first_seen, last_seen, event_count) VALUES ('brute_force', 'high', 'T1110.001', '203.0.113.1', now(), now(), 5)$$, '42501');
 SELECT pg_temp.expect_error($$UPDATE aisoc.alerts SET event_count = 99$$, '42501');
 SELECT pg_temp.expect_error($$DELETE FROM aisoc.analyses$$, '42501');
