@@ -158,6 +158,34 @@ services:
       retries: 12
       start_period: 10s
 
+  loader:
+    profiles: ["dashboard"]
+    build:
+      context: .
+      target: loader
+    image: aisoc-loader:dev
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: "256m"
+    memswap_limit: "256m"
+    cpus: 1
+    pids_limit: 64
+    ulimits:
+      core: 0
+    networks:
+      - db-net
+    depends_on:
+      db:
+        condition: service_healthy
+    secrets:
+      - pg_loader_password
+    command: ["-"]
+
 networks:
   db-net:
     internal: true

@@ -52,6 +52,7 @@ SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre
 SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre_technique, source_ip, username, first_seen, last_seen, event_count) VALUES ('brute_force', 'high', 'T1110.001', '203.0.113.1', 'two words', now(), now(), 5)$$, '23514');
 SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre_technique, source_ip, first_seen, last_seen, event_count) VALUES ('brute_force', 'high', 'T1110.001', '203.0.113.1', '-infinity', now(), 5)$$, '23514');
 SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre_technique, source_ip, first_seen, last_seen, event_count) VALUES ('brute_force', 'high', 'T1110.001', '203.0.113.1', now(), 'infinity', 5)$$, '23514');
+SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre_technique, source_ip, first_seen, last_seen, event_count) VALUES ('brute_force', 'high', 'T1110.001', '203.0.113.1', now(), now() + interval '2 days', 5)$$, '23514');
 SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (rule_id, severity, mitre_technique, source_ip, first_seen, last_seen, event_count) VALUES ('brute_force', 'high', 'T1110.001', 'not-an-ip', now(), now(), 5)$$, '22P02');
 SELECT pg_temp.expect_error($$INSERT INTO aisoc.alerts (id, rule_id, severity, mitre_technique, source_ip, first_seen, last_seen, event_count) VALUES (999, 'brute_force', 'high', 'T1110.001', '203.0.113.1', now(), now(), 5)$$, '428C9');
 

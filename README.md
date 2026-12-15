@@ -157,6 +157,17 @@ docker rm -f -v aisoc-schema-test
 
 Never run the schema tests against the deployed database.
 
+### Loading analyst reports
+
+The `loader` service (profile `dashboard`) reads analyst JSONL from stdin and stores it as login `loader`. It sits only on `db-net` (no internet), runs as UID 10001 with the same hardening as the analyst, and starts only after `db` is healthy. It treats its input as untrusted: every line is validated again (16 KB per line, 10 000 lines at most), rejected lines are logged by error type only, and all valid records are written in one transaction with parameterized SQL. Loading the same alert again updates it (counters can only grow); every run adds a new analysis row.
+
+```bash
+docker compose --profile analyst run --rm -T analyst > reports.jsonl
+docker compose --profile dashboard run --rm -T loader < reports.jsonl
+```
+
+Exit codes: 0 all lines stored, 1 nothing stored (read, password or database error), 2 some lines rejected (the valid ones are stored).
+
 ## Run with Docker
 
 Build the image:

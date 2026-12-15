@@ -16,6 +16,7 @@ CREATE TABLE aisoc.alerts (
     loaded_at       timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
     CHECK (first_seen <= last_seen),
+    CHECK (last_seen <= updated_at + interval '1 day'),
     CONSTRAINT alerts_identity UNIQUE NULLS NOT DISTINCT (rule_id, source_ip, username, first_seen)
 );
 

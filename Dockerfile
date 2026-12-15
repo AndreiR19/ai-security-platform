@@ -6,6 +6,13 @@ RUN python -m venv --without-pip /opt/venv \
         --require-hashes --only-binary=:all: --no-deps \
         -r /tmp/requirements-runtime.txt
 
+FROM builder AS loader-builder
+
+COPY requirements-loader.txt /tmp/
+RUN pip --python /opt/venv/bin/python install --no-cache-dir \
+        --require-hashes --only-binary=:all: --no-deps \
+        -r /tmp/requirements-loader.txt
+
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS runtime
 
 RUN apt-get update \
@@ -30,6 +37,15 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 COPY src/ /app/src
+
+FROM runtime AS loader
+
+COPY --from=loader-builder /opt/venv /opt/venv
+COPY scripts/__init__.py scripts/load.py /app/scripts/
+
+USER 10001:10001
+
+ENTRYPOINT ["python", "-m", "scripts.load"]
 
 FROM runtime AS analyst
 

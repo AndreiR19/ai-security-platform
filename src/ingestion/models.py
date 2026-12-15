@@ -22,7 +22,7 @@ class AuthEvent(BaseModel):
 
     timestamp: AwareDatetime
     source_ip: IPvAnyAddress
-    username: str = Field(min_length=1, max_length=64)
+    username: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00]+$")
     outcome: Literal["success", "failure"]
     raw: str = Field(max_length=2048)
 

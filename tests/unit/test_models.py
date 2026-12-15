@@ -67,3 +67,9 @@ def test_scoped_ipv6_is_rejected(ip):
             outcome="failure",
             raw="x",
         )
+
+
+def test_username_with_nul_is_rejected():
+    with pytest.raises(ValidationError) as exc_info:
+        make_event(username="ro\x00ot")
+    assert failed_fields(exc_info) == ["username"]
