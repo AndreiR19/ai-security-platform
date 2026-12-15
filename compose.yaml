@@ -91,7 +91,107 @@ services:
       - "--env-file"
       - "/run/secrets/gemini_env"
 
+  db:
+    profiles: ["dashboard"]
+    image: postgres:18-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    user: "999:999"
+    group_add:
+      - "10001"
+      - "472"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: "512m"
+    memswap_limit: "512m"
+    cpus: 1
+    pids_limit: 128
+    shm_size: "128m"
+    ulimits:
+      core: 0
+    environment:
+      POSTGRES_DB: aisoc
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
+    secrets:
+      - pg_superuser_password
+      - pg_loader_password
+      - pg_grafana_password
+    command:
+      - "postgres"
+      - "-c"
+      - "hba_file=/etc/postgresql/pg_hba.conf"
+      - "-c"
+      - "max_connections=30"
+      - "-c"
+      - "authentication_timeout=10s"
+    tmpfs:
+      - /var/run/postgresql:size=1m
+      - /tmp:size=16m
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - type: bind
+        source: ./db/pg_hba.conf
+        target: /etc/postgresql/pg_hba.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./db/schema.sql
+        target: /docker-entrypoint-initdb.d/00-schema.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./db/init/10-logins.sql
+        target: /docker-entrypoint-initdb.d/10-logins.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - db-net
+    healthcheck:
+      test: ["CMD-SHELL", "psql --no-psqlrc --tuples-only --no-align --dbname=aisoc --command='SHOW listen_addresses' | grep -qx '[*]'"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  loader:
+    profiles: ["dashboard"]
+    build:
+      context: .
+      target: loader
+    image: aisoc-loader:dev
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: "256m"
+    memswap_limit: "256m"
+    cpus: 1
+    pids_limit: 64
+    ulimits:
+      core: 0
+    networks:
+      - db-net
+    depends_on:
+      db:
+        condition: service_healthy
+    secrets:
+      - pg_loader_password
+    command: ["-"]
+
 networks:
+  db-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.20.0/24
   analyst-net:
     internal: true
     ipam:
@@ -99,6 +199,15 @@ networks:
         - subnet: 172.29.10.0/24
   egress: {}
 
+volumes:
+  pgdata: {}
+
 secrets:
   gemini_env:
     file: ./secrets/gemini.env
+  pg_superuser_password:
+    file: ./secrets/pg_superuser_password
+  pg_loader_password:
+    file: ./secrets/pg_loader_password
+  pg_grafana_password:
+    file: ./secrets/pg_grafana_password

@@ -1,5 +1,6 @@
 *
 !requirements-runtime.txt
+!requirements-loader.txt
 !src/
 !scripts/
 **/__pycache__

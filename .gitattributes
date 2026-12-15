@@ -2,3 +2,5 @@ Dockerfile text eol=lf
 .dockerignore text eol=lf
 proxy/tinyproxy.conf text eol=lf
 proxy/filter text eol=lf
+*.sql text eol=lf
+db/pg_hba.conf text eol=lf

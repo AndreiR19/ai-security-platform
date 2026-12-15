@@ -1,4 +1,4 @@
--r requirements-runtime.in
+-r requirements-loader.in
 pytest==9.2.0
 ruff==0.17.6
 bandit==1.9.4
