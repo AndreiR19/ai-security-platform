@@ -1,0 +1,314 @@
+{
+  "uid": "aisoc-triage",
+  "title": "AISOC alert triage",
+  "description": "Rule-based alerts with the latest analyst report. Detector severity is authoritative; AI output is advisory.",
+  "tags": ["aisoc", "soc"],
+  "timezone": "utc",
+  "editable": false,
+  "graphTooltip": 0,
+  "refresh": "",
+  "schemaVersion": 41,
+  "version": 1,
+  "time": { "from": "now-90d", "to": "now" },
+  "timepicker": {},
+  "links": [],
+  "annotations": { "list": [] },
+  "templating": {
+    "list": [
+      {
+        "name": "alert_id",
+        "label": "Alert",
+        "type": "query",
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+        "query": "SELECT alert_id FROM aisoc.alert_triage WHERE $__timeFilter(last_seen) ORDER BY severity_rank DESC, last_seen DESC, alert_id DESC LIMIT 500",
+        "definition": "SELECT alert_id FROM aisoc.alert_triage WHERE $__timeFilter(last_seen) ORDER BY severity_rank DESC, last_seen DESC, alert_id DESC LIMIT 500",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "allowCustomValue": false,
+        "hide": 0,
+        "options": [],
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Alerts by severity",
+      "description": "Alerts whose last event falls in the selected time range, by detector severity.",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  count(*) FILTER (WHERE severity = 'critical') AS \"Critical\",\n  count(*) FILTER (WHERE severity = 'high') AS \"High\",\n  count(*) FILTER (WHERE severity = 'medium') AS \"Medium\",\n  count(*) FILTER (WHERE severity = 'low') AS \"Low\"\nFROM aisoc.alert_triage\nWHERE $__timeFilter(last_seen)"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "values": false, "calcs": ["lastNotNull"], "fields": "" },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": { "unit": "none", "decimals": 0, "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Critical" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "dark-red" } }] },
+          { "matcher": { "id": "byName", "options": "High" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }] },
+          { "matcher": { "id": "byName", "options": "Medium" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "yellow" } }] },
+          { "matcher": { "id": "byName", "options": "Low" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } }] }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Needs a human look",
+      "description": "AI downgraded severity: the model rated the alert below the detector (possible manipulation or noise). Template fallback: no model answer. No analysis: alert stored without a report.",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  count(*) FILTER (WHERE severity_downgraded) AS \"AI downgraded severity\",\n  count(*) FILTER (WHERE analysis_source <> 'llm') AS \"Template fallback\",\n  count(*) FILTER (WHERE analysis_source IS NULL) AS \"No analysis\"\nFROM aisoc.alert_triage\nWHERE $__timeFilter(last_seen)"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "values": false, "calcs": ["lastNotNull"], "fields": "" },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Alerts by rule over time",
+      "description": "New alerts per interval, grouped by detection rule (first event time).",
+      "gridPos": { "x": 0, "y": 5, "w": 24, "h": 7 },
+      "interval": "1h",
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  $__timeGroupAlias(first_seen, $__interval),\n  rule_id AS metric,\n  count(*) AS value\nFROM aisoc.alert_triage\nWHERE $__timeFilter(first_seen)\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "bars", "fillOpacity": 80, "lineWidth": 1, "stacking": { "mode": "normal", "group": "A" }, "spanNulls": false }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Triage queue",
+      "description": "Highest detector severity first. Click an alert id to show its analysis history below. Usernames show non-ASCII characters as [U+XXXX]; a leading ' marks a value a spreadsheet could read as a formula.",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 11 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  alert_id,\n  severity,\n  rule_id,\n  mitre_technique,\n  source_ip,\n  username,\n  first_seen,\n  last_seen,\n  event_count,\n  distinct_users,\n  analysis_source,\n  backend,\n  ai_generated,\n  severity_assessment,\n  severity_downgraded,\n  confidence,\n  analysis_count,\n  summary\nFROM aisoc.alert_triage\nWHERE $__timeFilter(last_seen)\nORDER BY severity_rank DESC, last_seen DESC, alert_id DESC\nLIMIT 500"
+        }
+      ],
+      "options": { "showHeader": true, "cellHeight": "sm", "footer": { "show": false, "reducer": ["sum"], "fields": "" } },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false, "filterable": true } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "alert_id" },
+            "properties": [
+              { "id": "displayName", "value": "Alert" },
+              { "id": "custom.width", "value": 70 },
+              { "id": "links", "value": [{ "title": "Show analysis history", "url": "/d/aisoc-triage/aisoc-alert-triage?var-alert_id=${__value.raw}&${__url_time_range}" }] }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "severity" },
+            "properties": [
+              { "id": "displayName", "value": "Severity" },
+              { "id": "custom.cellOptions", "value": { "type": "color-background", "mode": "basic" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": { "text": "critical", "color": "dark-red", "index": 0 },
+                      "high": { "text": "high", "color": "orange", "index": 1 },
+                      "medium": { "text": "medium", "color": "yellow", "index": 2 },
+                      "low": { "text": "low", "color": "blue", "index": 3 }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "severity_downgraded" },
+            "properties": [
+              { "id": "displayName", "value": "AI downgrade" },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "true": { "text": "YES, review", "color": "red", "index": 0 },
+                      "false": { "text": "no", "color": "text", "index": 1 }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "ai_generated" },
+            "properties": [
+              { "id": "displayName", "value": "AI generated" },
+              {
+                "id": "mappings",
+                "value": [{ "type": "value", "options": { "true": { "text": "yes", "index": 0 }, "false": { "text": "no", "index": 1 } } }]
+              }
+            ]
+          },
+          { "matcher": { "id": "byName", "options": "rule_id" }, "properties": [{ "id": "displayName", "value": "Rule" }] },
+          { "matcher": { "id": "byName", "options": "mitre_technique" }, "properties": [{ "id": "displayName", "value": "ATT&CK" }] },
+          { "matcher": { "id": "byName", "options": "source_ip" }, "properties": [{ "id": "displayName", "value": "Source IP" }] },
+          { "matcher": { "id": "byName", "options": "username" }, "properties": [{ "id": "displayName", "value": "User" }] },
+          { "matcher": { "id": "byName", "options": "first_seen" }, "properties": [{ "id": "displayName", "value": "First seen" }, { "id": "unit", "value": "dateTimeAsIso" }] },
+          { "matcher": { "id": "byName", "options": "last_seen" }, "properties": [{ "id": "displayName", "value": "Last seen" }, { "id": "unit", "value": "dateTimeAsIso" }] },
+          { "matcher": { "id": "byName", "options": "event_count" }, "properties": [{ "id": "displayName", "value": "Events" }] },
+          { "matcher": { "id": "byName", "options": "distinct_users" }, "properties": [{ "id": "displayName", "value": "Users" }] },
+          { "matcher": { "id": "byName", "options": "analysis_source" }, "properties": [{ "id": "displayName", "value": "Report source" }] },
+          { "matcher": { "id": "byName", "options": "backend" }, "properties": [{ "id": "displayName", "value": "Backend" }] },
+          { "matcher": { "id": "byName", "options": "severity_assessment" }, "properties": [{ "id": "displayName", "value": "AI severity" }] },
+          { "matcher": { "id": "byName", "options": "confidence" }, "properties": [{ "id": "displayName", "value": "AI confidence" }] },
+          { "matcher": { "id": "byName", "options": "analysis_count" }, "properties": [{ "id": "displayName", "value": "Reports" }] },
+          {
+            "matcher": { "id": "byName", "options": "summary" },
+            "properties": [
+              { "id": "displayName", "value": "Latest summary (advisory)" },
+              { "id": "custom.width", "value": 420 },
+              { "id": "custom.cellOptions", "value": { "type": "auto", "wrapText": true } }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Analysis history for alert $alert_id",
+      "description": "Every stored report for the selected alert, newest first. Recommended actions are suggestions for a human; nothing is executed automatically.",
+      "gridPos": { "x": 0, "y": 23, "w": 24, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "aisoc-postgres" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  analyzed_at,\n  source,\n  backend,\n  ai_generated,\n  severity_assessment,\n  severity_downgraded,\n  confidence,\n  summary,\n  recommended_actions\nFROM aisoc.analysis_history\nWHERE alert_id = NULLIF(${alert_id:sqlstring}, '')::bigint\nORDER BY analyzed_at DESC, analysis_id DESC\nLIMIT 50"
+        }
+      ],
+      "options": { "showHeader": true, "cellHeight": "md", "footer": { "show": false, "reducer": ["sum"], "fields": "" } },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "analyzed_at" }, "properties": [{ "id": "displayName", "value": "Analyzed at" }, { "id": "unit", "value": "dateTimeAsIso" }] },
+          { "matcher": { "id": "byName", "options": "source" }, "properties": [{ "id": "displayName", "value": "Source" }] },
+          { "matcher": { "id": "byName", "options": "backend" }, "properties": [{ "id": "displayName", "value": "Backend" }] },
+          {
+            "matcher": { "id": "byName", "options": "ai_generated" },
+            "properties": [
+              { "id": "displayName", "value": "AI generated" },
+              { "id": "mappings", "value": [{ "type": "value", "options": { "true": { "text": "yes", "index": 0 }, "false": { "text": "no", "index": 1 } } }] }
+            ]
+          },
+          { "matcher": { "id": "byName", "options": "severity_assessment" }, "properties": [{ "id": "displayName", "value": "AI severity" }] },
+          {
+            "matcher": { "id": "byName", "options": "severity_downgraded" },
+            "properties": [
+              { "id": "displayName", "value": "AI downgrade" },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "true": { "text": "YES, review", "color": "red", "index": 0 },
+                      "false": { "text": "no", "color": "text", "index": 1 }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          { "matcher": { "id": "byName", "options": "confidence" }, "properties": [{ "id": "displayName", "value": "AI confidence" }] },
+          {
+            "matcher": { "id": "byName", "options": "summary" },
+            "properties": [
+              { "id": "displayName", "value": "Summary (advisory)" },
+              { "id": "custom.width", "value": 400 },
+              { "id": "custom.cellOptions", "value": { "type": "auto", "wrapText": true } }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "recommended_actions" },
+            "properties": [
+              { "id": "displayName", "value": "Recommended actions (human decides)" },
+              { "id": "custom.cellOptions", "value": { "type": "auto", "wrapText": true } }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

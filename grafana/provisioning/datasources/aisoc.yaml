@@ -1,0 +1,24 @@
+apiVersion: 1
+
+prune: true
+
+datasources:
+  - name: aisoc
+    uid: aisoc-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: db:5432
+    user: grafana
+    isDefault: true
+    editable: false
+    jsonData:
+      database: aisoc
+      sslmode: disable
+      postgresVersion: 1800
+      timescaledb: false
+      maxOpenConns: 5
+      maxIdleConns: 2
+      maxIdleConnsAuto: false
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: $__file{/run/secrets/pg_grafana_password}

@@ -86,6 +86,77 @@ GRANT SELECT ON aisoc.analyses TO aisoc_loader;
 GRANT INSERT (alert_id, source, backend, ai_generated, severity_downgraded, summary, severity_assessment, recommended_actions, confidence)
     ON aisoc.analyses TO aisoc_loader;
 
-GRANT SELECT ON aisoc.alerts, aisoc.analyses TO aisoc_reader;
+CREATE FUNCTION aisoc.display(value text, ascii_only boolean) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+SET search_path = pg_catalog
+BEGIN ATOMIC
+    SELECT CASE WHEN escaped ~ '^[=+@-]' THEN '''' || escaped ELSE escaped END
+    FROM (
+        SELECT coalesce(string_agg(
+            CASE
+                WHEN ascii_only AND (c !~ '^[!-~]$' OR c IN ('[', ''''))
+                    THEN '[U+' || upper(lpad(to_hex(ascii(c)), greatest(4, length(to_hex(ascii(c)))), '0')) || ']'
+                WHEN NOT ascii_only AND c ~ '^[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]$'
+                    THEN '[U+' || upper(lpad(to_hex(ascii(c)), greatest(4, length(to_hex(ascii(c)))), '0')) || ']'
+                ELSE c
+            END, '' ORDER BY n), '') AS escaped
+        FROM unnest(string_to_array(value, NULL)) WITH ORDINALITY AS chars(c, n)
+    ) AS e;
+END;
+
+CREATE VIEW aisoc.alert_triage AS
+SELECT
+    a.id AS alert_id,
+    a.severity,
+    CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END AS severity_rank,
+    a.rule_id,
+    a.mitre_technique,
+    host(a.source_ip) AS source_ip,
+    aisoc.display(a.username, true) AS username,
+    a.first_seen,
+    a.last_seen,
+    a.event_count,
+    a.distinct_users,
+    a.updated_at,
+    latest.analyzed_at,
+    latest.source AS analysis_source,
+    latest.backend,
+    latest.ai_generated,
+    latest.severity_downgraded,
+    latest.severity_assessment,
+    latest.confidence,
+    aisoc.display(latest.summary, false) AS summary,
+    (SELECT count(*) FROM aisoc.analyses AS c WHERE c.alert_id = a.id) AS analysis_count
+FROM aisoc.alerts AS a
+LEFT JOIN LATERAL (
+    SELECT n.analyzed_at, n.source, n.backend, n.ai_generated, n.severity_downgraded,
+           n.severity_assessment, n.confidence, n.summary
+    FROM aisoc.analyses AS n
+    WHERE n.alert_id = a.id
+    ORDER BY n.analyzed_at DESC, n.id DESC
+    LIMIT 1
+) AS latest ON true;
+
+CREATE VIEW aisoc.analysis_history AS
+SELECT
+    n.id AS analysis_id,
+    n.alert_id,
+    n.analyzed_at,
+    n.source,
+    n.backend,
+    n.ai_generated,
+    n.severity_downgraded,
+    n.severity_assessment,
+    n.confidence,
+    aisoc.display(n.summary, false) AS summary,
+    (
+        SELECT string_agg(o || '. ' || aisoc.display(action, false), ' | ' ORDER BY o)
+        FROM unnest(n.recommended_actions) WITH ORDINALITY AS r(action, o)
+    ) AS recommended_actions
+FROM aisoc.analyses AS n;
+
+REVOKE ALL ON FUNCTION aisoc.display(text, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION aisoc.display(text, boolean) TO aisoc_reader;
+GRANT SELECT ON aisoc.alert_triage, aisoc.analysis_history TO aisoc_reader;
 
 COMMIT;

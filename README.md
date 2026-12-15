@@ -168,6 +168,54 @@ docker compose --profile dashboard run --rm -T loader < reports.jsonl
 
 Exit codes: 0 all lines stored, 1 nothing stored (read, password or database error), 2 some lines rejected (the valid ones are stored).
 
+### Triage dashboard (Grafana)
+
+The `grafana` service (profile `dashboard`) shows the stored alerts. Grafana 13.4, distroless image pinned by digest, runs as `472:472` with a read-only root filesystem, all capabilities dropped, and memory/CPU/process limits. The datasource and the dashboard are provisioned from `grafana/` and cannot be edited or deleted in the UI.
+
+The dashboard `AISOC alert triage` has:
+
+- alert counts by detector severity, and a "needs a human look" count: AI severity downgrades, template fallbacks, alerts without a report;
+- alerts by rule over time;
+- the triage queue, highest detector severity first, with the latest report;
+- the analysis history of one alert (click its id in the queue).
+
+Detector severity is authoritative. The AI summary, severity and actions are advisory, and nothing is executed automatically.
+
+Grafana logs in to PostgreSQL as `grafana` and can read only two views, `aisoc.alert_triage` and `aisoc.analysis_history`, not the base tables. Log data and model output are untrusted, so the views escape them before display:
+
+- usernames: every character outside printable ASCII becomes `[U+XXXX]`, so `admin` spelled with a Cyrillic first letter (U+0430) is visible as `[U+0430]dmin`. `[` and `'` are escaped too (`[U+005B]`, `[U+0027]`), so a username that is literally `[U+0430]dmin` cannot pass for the Cyrillic one;
+- summaries and actions: control, bidi and zero-width characters become `[U+XXXX]`; other text is kept;
+- any value starting with `=`, `+`, `-` or `@` gets a leading `'`, so a CSV export opened in a spreadsheet does not run it as a formula.
+
+The dashboard uses no HTML or markdown panels for data, and the alert variable goes into SQL as `${alert_id:sqlstring}` cast to `bigint`, so a crafted `var-alert_id` in a link fails the cast instead of changing the query.
+
+Create the two Grafana secrets once (same rules as the database passwords):
+
+```bash
+for name in grafana_admin_password grafana_secret_key; do
+  [ -e "secrets/$name" ] && { echo "secrets/$name exists, skipping"; continue; }
+  install -m 640 /dev/null "secrets/$name"
+  python3 -I -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "secrets/$name"
+  sudo chgrp 472 "secrets/$name"
+done
+```
+
+`grafana_secret_key` encrypts the datasource password inside Grafana's own database; do not change it after the first start. The admin password is read only at the first start, like the database passwords. Grafana reads both files itself (`$__file{...}`), so they do not appear in `docker inspect`.
+
+```bash
+docker compose --profile dashboard up -d db grafana
+```
+
+Open http://127.0.0.1:3000 and log in as `admin`. The port is published on 127.0.0.1 only; on the server, reach it through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 ...`), never by publishing it on `0.0.0.0`.
+
+Hardening: sign-up, anonymous access, basic auth on the API, snapshots, public dashboards, alerting (its webhooks could send query results to any host), Gravatar, usage reporting, update checks, news, plugin installation and the unused Tempo plugin are disabled; HTML sanitizing stays on; cookies are `SameSite=Strict`; a content security policy is sent.
+
+Known limits:
+
+- Grafana needs one normal bridge network (`dash-net`) to publish its port, so it has outbound internet access. Docker on Desktop still NATs traffic when masquerading is disabled, so that is not a fix. Built-in outbound features (update checks, news, plugin installs, alerting webhooks) are off; an admin could still add a datasource that points anywhere. Planned fix: a TLS reverse proxy in front, with Grafana only on internal networks.
+- The database login enforces read-only and a 5 s timeout as defaults, but a session can override its own defaults (`SET statement_timeout = 0`). The SELECT-only grants on two views are the real boundary. Grafana has no per-datasource query permissions: any logged-in account, even a Viewer, can send its own read-only SQL to `/api/ds/query` and tie up the 5 pooled connections with long queries. Keep a single admin account until per-account controls exist.
+- The image bundles a Tempo plugin binary with 2 HIGH CVEs (CVE-2026-21728, CVE-2026-28377) that affect the Tempo server. The plugin is disabled and Tempo is not used, so Trivy still reports them; recheck on the next Grafana bump.
+
 ## Run with Docker
 
 Build the image:

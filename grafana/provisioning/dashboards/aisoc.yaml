@@ -1,0 +1,14 @@
+apiVersion: 1
+
+providers:
+  - name: aisoc
+    orgId: 1
+    folder: AISOC
+    folderUid: aisoc
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 0
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

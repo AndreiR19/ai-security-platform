@@ -186,6 +186,79 @@ services:
       - pg_loader_password
     command: ["-"]
 
+  grafana:
+    profiles: ["dashboard"]
+    image: grafana/grafana:13.4.0-distroless@sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
+    user: "472:472"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: "512m"
+    memswap_limit: "512m"
+    cpus: 1
+    pids_limit: 128
+    ulimits:
+      core: 0
+    networks:
+      - db-net
+      - dash-net
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SERVER_ROOT_URL: "http://localhost:3000/"
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "$$__file{/run/secrets/grafana_admin_password}"
+      GF_SECURITY_SECRET_KEY: "$$__file{/run/secrets/grafana_secret_key}"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: "strict"
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "true"
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_SNAPSHOTS_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_PUBLIC_DASHBOARDS_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_PANELS_DISABLE_SANITIZE_HTML: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_PLUGINS_DISABLE_PLUGINS: "tempo"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/dashboards/triage.json"
+      GF_LOG_MODE: "console"
+    secrets:
+      - pg_grafana_password
+      - grafana_admin_password
+      - grafana_secret_key
+    tmpfs:
+      - /tmp:size=16m
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - type: bind
+        source: ./grafana/provisioning
+        target: /etc/grafana/provisioning
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./grafana/dashboards
+        target: /etc/grafana/dashboards
+        read_only: true
+        bind:
+          create_host_path: false
+
 networks:
   db-net:
     internal: true
@@ -197,10 +270,15 @@ networks:
     ipam:
       config:
         - subnet: 172.29.10.0/24
+  dash-net:
+    ipam:
+      config:
+        - subnet: 172.29.30.0/24
   egress: {}
 
 volumes:
   pgdata: {}
+  grafana-data: {}
 
 secrets:
   gemini_env:
@@ -211,3 +289,7 @@ secrets:
     file: ./secrets/pg_loader_password
   pg_grafana_password:
     file: ./secrets/pg_grafana_password
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password
+  grafana_secret_key:
+    file: ./secrets/grafana_secret_key
