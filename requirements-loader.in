@@ -1,2 +1,2 @@
 -r requirements-runtime.in
-psycopg[binary]==3.3.10
+psycopg[binary]==3.3.11
