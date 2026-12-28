@@ -1,4 +1,4 @@
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS builder
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
 COPY requirements-runtime.txt /tmp/
 RUN python -m venv --without-pip /opt/venv \
@@ -13,7 +13,7 @@ RUN pip --python /opt/venv/bin/python install --no-cache-dir \
         --require-hashes --only-binary=:all: --no-deps \
         -r /tmp/requirements-loader.txt
 
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS runtime
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade \
